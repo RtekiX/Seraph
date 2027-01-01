@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2027-01-01T00:00:00.000Z",
+  "source": "Example starter roster (synthetic)",
+  "styles": [
+    {
+      "id": "style_example_001",
+      "squad": "31A",
+      "character": "茅森月歌",
+      "rarity": "紫SS",
+      "role": "Attacker",
+      "elements": ["火"],
+      "weapon": "斩",
+      "styleName": "示例风格",
+      "slv": "10/20",
+      "level": "80/80",
+      "lb": 1,
+      "owned": true,
+      "hasCardBadge": false,
+      "masterUnlocked": null,
+      "stats": { "str": null, "dex": null, "int": null, "lck": null },
+      "notes": "示例条目，可自由删除或编辑。"
+    }
+  ]
+}

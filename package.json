@@ -1,0 +1,17 @@
+{
+  "name": "seraph-hbr",
+  "version": "1.0.0",
+  "description": "Zero-dependency local Heaven Burns Red (HBR) Command Center with a pluggable architecture.",
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "calc:test": "node scripts/calc-damage.mjs",
+    "plugin:hbr": "node plugins/hbr-planner/cli.mjs",
+    "plugin:hbr:setup": "node plugins/hbr-planner/cli.mjs setup"
+  }
+}

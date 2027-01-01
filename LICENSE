@@ -1,0 +1,42 @@
+Seraph Source License 1.0
+Copyright (c) 2027 Seraph contributors
+
+This is a custom source-available license based on the MIT License with
+additional restrictions. It is not the MIT License.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction other than the conditions below, including
+without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom
+the Software is furnished to do so, subject to the following conditions:
+
+1. The above copyright notice and this entire license, including all
+   restrictions and the disclaimer, shall be included in all copies or
+   substantial portions of the Software. No sublicense may remove or weaken
+   these conditions.
+
+2. No rights are granted to Anthropic, PBC, or any entity it directly or
+   indirectly controls (together, "Anthropic"). Control means the power to
+   direct the management or policies of an entity. No person may exercise
+   the rights granted here on behalf of Anthropic.
+
+3. You must not submit, upload, transmit or otherwise supply any source or
+   compiled code from the Software, including excerpts and modifications,
+   to Claude (including Claude models accessed through third parties) or
+   to any service operated by Anthropic. This includes submission via
+   agents, IDE integrations, APIs and intermediaries, whether manual or
+   automated. You must not direct or authorize another person or tool to
+   do so on your behalf. Merely publishing the Software for general access
+   under this license does not in itself constitute such a submission.
+
+Game materials and third-party data obtained separately, and personal data
+created by users, are not licensed by this document.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

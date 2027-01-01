@@ -1,0 +1,17 @@
+# Personal user data (kept local, never commit)
+data/
+docs/roster.md
+
+# Optional copyrighted game assets (user-supplied locally)
+public/portraits/
+
+# Local plugin configs & external caches
+plugins.local.json
+plugins/*/vendor/
+plugins/*/local/
+
+# Runtime / OS artifacts
+*.tmp
+node_modules/
+.DS_Store
+Thumbs.db

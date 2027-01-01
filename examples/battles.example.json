@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "modes": {
+    "score_attack": {
+      "modeKey": "score_attack",
+      "label": "积分挑战",
+      "enLabel": "Score Attack",
+      "sourceUrl": "https://hbr.quest/scoreattack",
+      "lastSyncedAt": null,
+      "cooldownHours": 12,
+      "current": null
+    },
+    "astrarium": {
+      "modeKey": "astrarium",
+      "label": "恒星战",
+      "enLabel": "Astrarium / Stellar Sweeps",
+      "sourceUrl": "https://hbr.quest/dimensionbattle",
+      "lastSyncedAt": null,
+      "cooldownHours": 24,
+      "current": null
+    },
+    "anachronies_ex": {
+      "modeKey": "anachronies_ex",
+      "label": "异时层 EX",
+      "enLabel": "Anachronies EX",
+      "sourceUrl": "https://hbr.quest/battles/Ex_?en&s=in_date&desc&p=1",
+      "lastSyncedAt": null,
+      "cooldownHours": 24,
+      "current": null
+    },
+    "encounter": {
+      "modeKey": "encounter",
+      "label": "遭遇战",
+      "enLabel": "Seraph Encounter",
+      "sourceUrl": "https://hbr.quest/wavebattle",
+      "lastSyncedAt": null,
+      "cooldownHours": 24,
+      "current": null
+    }
+  }
+}

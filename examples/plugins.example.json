@@ -1,0 +1,10 @@
+{
+  "hbr-planner": {
+    "enabled": false,
+    "repoPath": "../hbr-planner",
+    "pythonPath": "",
+    "dataDir": "local/jp-108",
+    "defaultEvent": 108,
+    "accountFile": "local/seraph-account.json"
+  }
+}

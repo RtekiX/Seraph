@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2027-01-01T00:00:00.000Z",
+  "server": "TW/JP (繁中服 / 日服进度)",
+  "totalCombatPower": 0,
+  "startingSpBonus": 3,
+  "squadSyncLevels": {
+    "31A": 0,
+    "31B": 0,
+    "31C": 0,
+    "30G": 0,
+    "31D": 0,
+    "31E": 0,
+    "31F": 0,
+    "31X": 0
+  },
+  "notes": "示例配置：全员默认开局 +3 SP，请按个人账号修改。"
+}
