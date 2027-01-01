@@ -165,9 +165,129 @@ async function main() {
         },
       });
       break;
+    case 'panel': {
+      let equipment;
+      if (flags.equipment) {
+        equipment = readJson(String(flags.equipment));
+      }
+      res = await pm.handleRoute('hbr-planner', 'POST', '/panel', {
+        body: {
+          styleId: positionals[0] || flags.style,
+          allNodes: Boolean(flags['all-nodes'] || flags.allNodes),
+          supportStyle: flags.support || undefined,
+          equipment,
+          accountPath: flags.account || undefined,
+          full: Boolean(flags.full || flags.support || equipment),
+        },
+      });
+      break;
+    }
+    case 'mechanics': {
+      const op = positionals[0] || flags.op;
+      let params = {};
+      if (flags.file) {
+        params = readJson(String(flags.file));
+      } else if (flags.json) {
+        params = JSON.parse(String(flags.json));
+      } else if (op === 'decay') {
+        params = { total: Number(flags.total) };
+      } else if (op === 'incoming') {
+        params = {
+          con: Number(flags.con),
+          spr: Number(flags.spr),
+          morale: Number(flags.morale ?? 0),
+          single: Boolean(flags.single),
+          enemy_power: Number(flags['enemy-power'] ?? flags.enemyPower),
+          border: Number(flags.border),
+          rate: Number(flags.rate),
+          attack_buff: Number(flags['attack-buff'] ?? flags.attackBuff ?? 0),
+          mitigation: flags.mitigation
+            ? String(flags.mitigation).split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n))
+            : [],
+          roll: Number(flags.roll ?? 1.1),
+          hit_count: Number(flags['hit-count'] ?? flags.hitCount ?? 1),
+        };
+      } else if (op === 'hit_points') {
+        params = {
+          base: Number(flags.base),
+          landed: Number(flags.landed),
+          native: flags.native !== undefined ? Number(flags.native) : undefined,
+          support: Number(flags.support ?? 0),
+          drive: flags.drive ? String(flags.drive).split(',').map((s) => Number(s.trim())) : undefined,
+        };
+      } else if (op === 'effective_cost') {
+        params = {
+          base_sp: Number(flags['base-sp'] ?? flags.baseSp),
+          highboost: Boolean(flags.highboost),
+          reduction: Number(flags.reduction ?? 0),
+          resolved_sp: flags['resolved-sp'] !== undefined ? Number(flags['resolved-sp']) : undefined,
+        };
+      }
+      res = await pm.handleRoute('hbr-planner', 'POST', '/mechanics', {
+        body: op === 'batch' ? { op, items: Array.isArray(params) ? params : (params.items || []) } : { op, params },
+      });
+      break;
+    }
+    case 'loadout-check':
+      res = await pm.handleRoute('hbr-planner', 'POST', '/loadout-check', {
+        body: {
+          styleId: flags.style || (positionals[0] && !String(positionals[0]).endsWith('.json') ? positionals[0] : undefined),
+          planPath: flags.plan || (positionals[0] && String(positionals[0]).endsWith('.json') ? positionals[0] : undefined),
+          accountPath: flags.account || undefined,
+        },
+      });
+      break;
+    case 'teams':
+      res = await pm.handleRoute('hbr-planner', 'POST', '/teams', {
+        body: {
+          specPath: positionals[0] || flags.spec,
+          accountPath: flags.account || undefined,
+        },
+      });
+      break;
+    case 'workbench':
+      res = await pm.handleRoute('hbr-planner', 'POST', '/workbench', {
+        body: {
+          out: flags.out || 'local/seraph-workbench.html',
+          accountPath: flags.account || undefined,
+          overwrite: Boolean(flags.overwrite),
+        },
+      });
+      break;
+    case 'solve-ex':
+      res = await pm.handleRoute('hbr-planner', 'POST', '/solve-ex', {
+        body: {
+          event: flags.event ? Number(flags.event) : undefined,
+          at: flags.at,
+          rule: flags.rule || undefined,
+          target: flags.target ? Number(flags.target) : undefined,
+          width: flags.width ? Number(flags.width) : undefined,
+          optimize: Boolean(flags.optimize),
+          outName: flags.out || undefined,
+          accountPath: flags.account || undefined,
+          model: flags.model,
+          modelVersion: flags['model-version'],
+        },
+      });
+      break;
+    case 'verify-ex':
+      res = await pm.handleRoute('hbr-planner', 'POST', '/verify-ex', {
+        body: {
+          proposalPath: positionals[0] || flags.proposal,
+          event: flags.event ? Number(flags.event) : undefined,
+          at: flags.at,
+          rule: flags.rule || undefined,
+          target: flags.target ? Number(flags.target) : undefined,
+          outName: flags.out || undefined,
+          accountPath: flags.account || undefined,
+          model: flags.model,
+          modelVersion: flags['model-version'],
+        },
+      });
+      break;
     default:
       console.error(`Unknown command: ${cmd}`);
-      console.error('Usage: node plugins/hbr-planner/cli.mjs <status|setup|fetch|map-roster|export-account|sync-battles|score|check-plan|compare|lookup> [flags]');
+      console.error('Usage: node plugins/hbr-planner/cli.mjs <status|setup|fetch|map-roster|export-account|sync-battles|score|check-plan|compare|lookup|panel|mechanics|loadout-check|teams|workbench|solve-ex|verify-ex> [flags]');
       process.exit(1);
   }
 

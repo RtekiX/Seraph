@@ -47,7 +47,7 @@ $$\text{Final Damage} = \text{Base} \times \text{B}_{\text{atk}} \times \text{B}
 |---|---|---|---|
 | **$\text{B}_{\text{atk}}$: Attack Buff Bucket (Unified)** | `1 + Skill ATK Up + Elem Skill ATK Up + Field/Zone + Mind's Eye + 山脇様のしもべ (+40%) + Charge (+20%~30%, 1 stack) + Transcendence (+300%) + Morale/Passives` | **ALL Additive** | Ver. 5.11.0 compressed Field, Mind's Eye (including `山脇様のしもべ`, same Mind's Eye family!), Skill ATK Up, and Elem Skill ATK Up into one additive attack bucket. Skill ATK & Elem ATK cap at 2 stacks (1 if `non-stacking 2×`); only 1 Field/Zone active. **`+20%` Buff-Effect Up** (Transcendence / High Boost / Orb) multiplies **only** `Skill ATK Up` and `Elem Skill ATK Up` — **NOT** Field, Mind's Eye, Servant, or Crit DMG. |
 | **$\text{B}_{\text{deb}}$: Defense Debuff Bucket (Unified)** | `1 + DEF Down (turn) + Elem DEF Down (turn) + Permanent DEF/Elem DEF Down (separate species) + DP DEF Down + Fragile (turn & permanent separate species)` | **ALL Additive** | Ver. 5.11.0 compressed DEF Down, Elem DEF Down, and Fragile into one additive defense-debuff bucket. **Permanent debuffs** are a **separate species** and are **NOT** overwritten by 2× turn-based debuffs. **Official Ver. 6.14.0 (`hbr/ex_damage.py`)**: `debuffEffectUp` (`MAX_DEBUFF_UP = 20%` / Resonance / Erosion) multiplies **both** DEF/Elem DEF Down and Fragile (jewel adds `1 + 0.02×J`). |
-| **Crit** | `1.50 + Crit DMG Up + Elem Crit DMG Up` | **Independent Multiplicative** | Normal Crit DMG (2-stack cap) and Elem Crit DMG (2-stack cap) add inside the Crit bucket; Border `-50`. Base Crit Rate without buffs is near 0% (`LCK` does not give universal crit rate). Transcendence's `+100%` Crit DMG is `non-stacking 2×` (`単独発動`) and does **not** stack with Monaka's `+150%` `non-stacking 2×` (highest 2-stack wins). |
+| **Crit** | `1.50 + Crit DMG Up + Elem Crit DMG Up` | **Independent Multiplicative** | Normal Crit DMG (2-stack cap) and Elem Crit DMG (2-stack cap) add inside the Crit bucket; Border `-50`. Base Crit Rate (`6.14.0 battle_config.json`): `base = 1.5%`, `coeff = 0.04%/pt`, `max = 10.0%` (still rely on Crit Rate buffs/Charge/Transcendence in practice). Transcendence's `+100%` Crit DMG is `non-stacking 2×` (`単独発動`) and does **not** stack with Monaka's `+150%` `non-stacking 2×` (highest 2-stack wins). |
 | **Funnel (`連撃`)** | `1 + Hits × PerHit` | **Independent Multiplicative** | Ver. 5.11.0 nerfed per-hit potency by ~40% (Small `6%`, Med `12%`, Large `25%`, XL `50%`, max 2 stacks), but **kept Funnel as an independent multiplicative bucket** — also generates extra hits for OD gauge & DR! |
 | **Weakness & Resist Down** | `(1 + PhysWeak) × (1 + BaseElemWeak + ElemResistDown)` | **Independent Multiplicative** | Physical affinity and Elemental affinity **multiply** (`1.5 × 2.0 = 3.0×`, `1.5 × 1.5 = 2.25×`). Base Elemental weakness and Elem Resist Down **add** (e.g., `-150%` weak + `-45%` Elem Resist Down = `2.95×`). Resistance cancellation resets positive resist to `0%` before applying resist down (except Absorb). *(Note: `山脇様のしもべ +40%` belongs in **Mind's Eye → $\text{B}_{\text{atk}}$**, NOT Weakness!)* |
 | **HP / DP Efficiency** | `1 + HP Eff` or `1 + DP Eff` | **Independent Multiplicative** | Only applies against HP or DP respectively (e.g., `×1.50` vs HP). |
@@ -77,19 +77,19 @@ In the pre-battle squad Tactics Slot, **Elemental Transcendence Gauge (`超越�
 
 ### 2.1 属性量表 — Elemental Transcendence Gauge (`超越ゲージ(火/氷/雷/光/闇)`)
 - **Requirement**: Include the corresponding Elemental **ADMIRAL** (max 1 `ADMIRAL` per squad).
-- **Charging**: Battle-start `+15%` per matching-element style (`5` = `75%`, `6` = `90%`); `+4%` per action by a matching-element style.
+- **Charging (`6.14.0 define_values.json`)**: Battle-start `+15%` per matching-element style (`5` = `75%`, `6` = `90%`); normal attack / Admiral command = `+1%` (`100`); regular skill = `+4%` (`400`); **EX skill = `+10%` (`1000`)**; Extra Turn charges at `100%`.
 - **100% Activation Effects (automatic, PERMANENT)**:
   1. **OD Gauge `+100%`** (instant)
   2. **Burst State**: Guaranteed Critical Hit, Crit DMG `+100%` (non-stacking), Max DR **`+300%`** (e.g., EX base `600% + 300% = 900%`; does not stack cap with Super Down)
   3. **Attack Power `+300%`** (additive in `B_atk`)
   4. **Destruction Rate gain `+10%`**
-  5. **Attack Up skill effects `+20%`** & **Debuff skill effects `+20%`** (only Skill/Elem ATK Up and DEF/Elem DEF Down)
+  5. **Attack Up skill effects `+20%`** & **Debuff skill effects `+20%`** (only Skill/Elem ATK Up and DEF/Elem DEF Down; `debuffEffectUp` also multiplies Fragile per `hbr/ex_damage.py`)
 
 ### 2.2 队伍量表 — Squad Sync (`部隊シンクロ` / `シンクロゲージ`)
 - **Requirement**: Set a Squad (`31A`, `31B`, `31C`, `30G`, `31D`, `31E`, `31F`, `31X`). **Mixed squads are allowed**, but only members of the selected squad receive its bonuses.
-- **Permanent Baseline Effects (from T1)**: Skill SP `-1`, High Boost (`+20%` ATK Buff / `+20%` Debuff / `+50%` Recovery), All Stats Up scaling up to **`+50`** (stacks with Morale `+50`).
-- **Charging & Decay (`0% ~ 1000.0%`)**: Initial rate by Lv (`Lv.1=0%`, `Lv.2=100%`, `Lv.3=200%`). Charged by actions, Extra Turns, Follow-up Attacks (`追撃` = fixed `+50%`). Taking damage decays current Sync Rate by **`3%`**.
-- **1000% MAX Effects**: Unlocks backline simultaneous actions (up to 6 acting in 1 turn), Burst State (Guaranteed Crit + Crit DMG Up), OD Gauge `+100%` (once).
+- **Permanent Baseline Effects (from T1)**: Skill SP `-1`, High Boost (`+20%` ATK Buff / `+20%` Debuff / `+50%` Recovery; **never adds SP cost**), All Stats Up `30 + 2×Lv` up to **`+50`** at Lv.10 (stacks with Morale `+50`).
+- **Charging & Decay (`0% ~ 1000.0%`)**: Initial rate by Lv (`Lv.1=0%`, `Lv.2=100%`, `Lv.3=200%`). Charged by **`+50%` per action + `+3%` per hit** (normal 3 hits = `+9%`), Extra Turns, Follow-up Attacks (`追撃` = fixed `+50%`). Taking damage decays current Sync Rate by **`floor(sync × 97 / 100)` per hit**.
+- **1000% MAX Effects**: Unlocks backline simultaneous actions (up to 6 acting in 1 turn), Burst State (Guaranteed Crit + Crit DMG Up), OD Gauge `+100%` (once), `FULL_HIGH_BOOST_ATTACK_UP = +180%`.
 
 ---
 
@@ -105,10 +105,33 @@ In the pre-battle squad Tactics Slot, **Elemental Transcendence Gauge (`超越�
 
 ---
 
-## 4. Rotation Execution & Pitfall Guardrails
+## 4. Rotation Execution, Non-Damage Rules & Pitfall Guardrails
 
-- **Turn Order**: 0-turn skills → Switch → Main Slots 1→2→3 → Follow-ups → Self Additional Turn (`追加ターン`) → (at most 1× Interrupt OD) → Enemy Phase → End-of-turn debuff tick.
-- **No Chained Interrupt ODs (`后置 OD 不可连续发动`)**: Only 1 Interrupt OD may fire between player actions and Enemy Phase.
+- **Exact Turn & Within-Action Execution Order (`hbr/replay.py`)**:
+  `0-turn skills → Switch (forbidden in Extra Turns!) → Pre-selection SP/EP snapshot check (cannot borrow mid-turn refunds) → Non-attack skills (hits == 0, left→right) → Attack skills (hits > 0, left→right) → Follow-ups → Extra Turn (no seat swap, no chaining) → [≤1× Interrupt OD] → Post-action DP recovery (ReviveDp, capped at maxdp) → Enemy Phase → End-of-turn tick`.
+- **Interrupt OD Dual Prerequisite (`後置 OD` / `割り込みOD`)**: Max **1** Interrupt OD per natural turn, AND requires BOTH: (1) previous window already had required OD gauge at selection start (`od_ready`), AND (2) previous window contained at least one attack action (no pure-support interrupt).
+- **Admiral / Cooldown / Double-Action**: Admirals **cannot** select `normal` attack (use fixed command skill). Cooldown (`interval_turn`) checks natural-turn delta. Full-DP double action (`ByakkoDoubleActionAttackSkill`) requires `dp >= maxdp` and consumes **2** `use_count` per cast.
+- **All-SP & EP Resource Rules (`hbr/cost.py`)**:
+  - `cost: "all"` (`sp_cost == -1` + `AttackBySp`): requires `≥1 SP` before selection, cannot use fixed/conditional reductions, drains **all SP at execution time including mid-turn refunds from earlier non-attack skills in the same action**.
+  - **EP Ledger**: separate from SP; ignores SP reductions; `+turn` only on natural turn start; OD start adds `od` up to `od_cap`; **truncated back to normal `cap` after exiting the last OD action + its Extra Turn**.
+  - **SP Cap**: natural `+2` & refunds clamp at `sp_cap` (default 20, or Eternal passive e.g. 30); OD start SP (`+5/+12/+20`) **bypasses normal cap**. `HIGH_BOOST_INCREASE_SP = 0` in 6.14.0 (Squad Sync never adds SP cost; standalone `highboost` in `cost.py` conservatively checks `+2` and conflicts with reduction).
+- **Effect Timing (`parts[].hits`) & Buff Countdown**:
+  - `Before` hits apply before this cast's damage; `Main 99` hits apply **after** all damage hits of this cast (so a double-action's 1st cast misses its own debuff, 2nd cast gets it).
+  - Enemy debuffs freeze during OD/Extra Turns; **ally `PlayerTurnEnd` ATK buffs tick down in Extra Turns ONLY on acting units** (`AllyFront` and `AllyAll` pick highest active value independently without extending short stronger grants).
+  - **Half-DP conditions (`DpRate() >= 0.5`)** must be checked per action, never assumed permanent.
+- **Exact Panel, Gear, Support & Skill Slots (`hbr/panel.py` / `hbr/loadout.py`)**:
+  - White stat: `low + positive_round((high - low) × (min(200, char_lv + style_lv) - 1) / 199) + reincarnation`. `latent_nodes` (`+2/lv`, 0–15) & `owned_common` add **before** style multipliers (`ceil_ratio`); gear & support **never** multiply by style ratio.
+  - Title ranks `1–15`: `5/9/14/15` give `+50 DP`; others `2..15` except `10` give `+1` to all 6 stats. Blossomed (`開花`): `+10%` six stats + `+1` skill slot.
+  - Skill slots: `3 + sum(reincarnation >= 1,5,10,20) + (Admiral?1:0) + (blossomed?1:0)` (**passives & fixed Admiral command count toward slots**).
+  - Inheritance requires `generalize == true` for `is_restricted` skills; evolved skills require `SkillEvolution`; Orb skills require `orb_activation` or equipping the Orb (2 unlearned Orbs on one character = illegal).
+  - Support: `ceil(naked / 10)` (no gear, no SP transfer), compatible element, **Resonance only on `SSR` main styles**, distinct character from the 6 mains.
+  - Gear: Soul `Acc.Soul.<style_id>` (`5 + 4×lv`); Relic `Acc.COrb.<chara_label>01`; 6 distinct Charm stat slots (normal/high share slot); role-gated effects inactive on wrong role; master `CriticalRate` is `/100` (`20/40/60` = `0.2/0.4/0.6%`) vs socket `critical_rate` direct %; Earrings split DP vs HP curves; Event bonuses take single highest `priority`.
+- **OD Hundredths, Incoming Damage, Ailments & Key Status Constants**:
+  - OD integer hundredths (`1% = 100`): `floor(base × (1 + support + drive_rate)) × landed_hits`, with Drive curve interpolated over **native** hits then multiplied by **landed** hits.
+  - Incoming damage (`hbr/mechanics.py` `incoming`): single `(2×VIT+SPR)/3`, AoE `(VIT+2×SPR)/3`, `+5×morale`, enemy `AttackUp` additive, mitigation = passive/gear/mark product × lowest 2 active mitigation buffs, `ceil(power) + hit_count - 1` at `1.1×` roll; un-taunted single-target conservatively hits all 3 frontliners. `ReviveDp` caps at `maxdp`, `MAX_POWER_GRAD_HEAL = 5`.
+  - Ailments: `paralysis` (cannot act), `confusion` (`50%` self-dmg, do not rely on selection), `seal` (`normal` only), `no_swap` (cannot cross front/back).
+  - Status constants (`define_values.json`): **Morale** `+5 stats/lv` AND **`+5% ATK/lv`** (max `+50` & `+50%`); **Fire Mark** `+30% ATK`, `+10% DR gain`, `+30% Crit Rate`, `+30% Crit DMG`, **`10% DMG reduction`**, **`+1 SP/T` front**; `Hacking/Fear/Undermine = -100`, `Misfortune = -20`, `FightingSpirit = +20`, `Talisman = -10/lv`, `Disaster = -7/lv`, `Venom = -2/lv`, `Resonance = +50`, `MemorySpirit = +20`; `鬼神化` `3T` / `1T` CD / `3` uses / `3×25%` Funnel / `+120%` Mind's Eye / `+15%` OD.
+  - EX verification: 144-scenario discrete sweep (`3×3×2×2×2×2`) + prevent premature kill on high roll starving the final finisher window.
 - **`鬼神化` Turn Count**: Main, Additional, and OD turns all count toward the 3-turn limit → mandatory 1-turn Recoil in backline.
 - **`夏色ハイテンション` Guard**: Cannot cast if any ally has `0 DP`. Cast before self-DP-sacrifice skills.
 - **Command-Phase-Start `0 SP` Down Rule**: Evaluated strictly at command-selection start (`ダウン中 0SP`). Breaking DP mid-phase does not make later slots `0 SP` in the same phase.

@@ -372,6 +372,139 @@ test('recalculateRosterStats uses official gameLabel for SS1 bonus and growth ov
   assert.equal(styles[2].estimatedStats.template, 'INT_SPR');
 });
 
+test('hbr-planner new routes enforce validation and path-traversal safety', async () => {
+  const tmp = makeTempDir();
+  const rootDir = path.resolve(process.cwd());
+  const fakeRepo = path.join(tmp, 'fake-hbr');
+  fs.mkdirSync(path.join(fakeRepo, 'hbr'), { recursive: true });
+  fs.mkdirSync(path.join(fakeRepo, 'local', 'jp-108'), { recursive: true });
+  fs.writeFileSync(path.join(fakeRepo, 'hbr', '__main__.py'), '# stub\n');
+  fs.writeFileSync(path.join(fakeRepo, 'local', 'jp-108', 'styles.json'), '[]');
+  fs.writeFileSync(path.join(fakeRepo, 'local', 'jp-108', 'skills.json'), '[]');
+  fs.writeFileSync(path.join(fakeRepo, 'local', 'jp-108', 'score_attack.json'), '[]');
+  const fakeAcc = path.join(fakeRepo, 'local', 'seraph-account.json');
+  fs.writeFileSync(fakeAcc, JSON.stringify({ styles: {} }));
+  const outsideHtml = path.join(tmp, 'outside.html');
+  fs.writeFileSync(outsideHtml, '<html>keep</html>');
+
+  const pm = new PluginManager({
+    rootDir,
+    configPath: path.join(tmp, 'plugins.local.json'),
+    host: { DATA_DIR: tmp, FILES: {}, readJson: () => ({}), writeJsonAtomic: () => {} },
+  });
+  await pm.discover();
+  pm.updateConfig('hbr-planner', {
+    enabled: true,
+    repoPath: fakeRepo,
+    dataDir: 'local/jp-108',
+    accountFile: 'local/seraph-account.json',
+  });
+
+  // Invalid mechanics op -> 400
+  const badMech = await pm.handleRoute('hbr-planner', 'POST', '/mechanics', {
+    body: { op: 'not_a_real_op' },
+  });
+  assert.equal(badMech.status, 400);
+
+  // Workbench path traversal / outside local/ -> 400 and does NOT delete outside file
+  const badWb = await pm.handleRoute('hbr-planner', 'POST', '/workbench', {
+    body: { out: outsideHtml, overwrite: true },
+  });
+  assert.equal(badWb.status, 400);
+  assert.equal(fs.existsSync(outsideHtml), true);
+
+  // solve-ex / verify-ex missing required fields -> 400
+  const badSolve = await pm.handleRoute('hbr-planner', 'POST', '/solve-ex', { body: {} });
+  assert.equal(badSolve.status, 400);
+  const badVerify = await pm.handleRoute('hbr-planner', 'POST', '/verify-ex', {
+    body: { event: 108, at: '2027-01-01T14:00+09:00' },
+  });
+  assert.equal(badVerify.status, 400);
+
+  // panel missing styleId -> 400
+  const badPanel = await pm.handleRoute('hbr-planner', 'POST', '/panel', { body: {} });
+  assert.equal(badPanel.status, 400);
+
+  // loadout-check missing target -> 400
+  const badLoadout = await pm.handleRoute('hbr-planner', 'POST', '/loadout-check', { body: {} });
+  assert.equal(badLoadout.status, 400);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('hbr-planner direct Python bridges match calc-damage.mjs end-to-end when installed locally', async (t) => {
+  const rootDir = path.resolve(process.cwd());
+  const localCfgPath = path.join(rootDir, 'plugins.local.json');
+  const defaultRepo = path.resolve(rootDir, '..', 'hbr-planner');
+  if (!fs.existsSync(path.join(defaultRepo, 'hbr', '__main__.py')) || !fs.existsSync(path.join(defaultRepo, 'local', 'jp-108', 'battle_config.json'))) {
+    t.skip('external hbr-planner repo or local/jp-108 not present');
+    return;
+  }
+
+  const cfg = fs.existsSync(localCfgPath)
+    ? (JSON.parse(fs.readFileSync(localCfgPath, 'utf8'))['hbr-planner'] || {})
+    : { enabled: true, repoPath: '../hbr-planner', dataDir: 'local/jp-108', accountFile: 'local/seraph-account.json' };
+  const tmp = makeTempDir();
+  const pm = new PluginManager({
+    rootDir,
+    configPath: path.join(tmp, 'plugins.local.json'),
+    host: { DATA_DIR: tmp, FILES: {}, readJson: () => ({}), writeJsonAtomic: () => {} },
+  });
+  await pm.discover();
+  pm.updateConfig('hbr-planner', { ...cfg, enabled: true });
+
+  const batchRes = await pm.handleRoute('hbr-planner', 'POST', '/mechanics', {
+    body: {
+      op: 'batch',
+      items: [
+        {
+          op: 'skill_power',
+          params: {
+            part: { power: [5842.5, 11685], growth: [0.05, 0.05], diff_for_max: 146 },
+            level: 10, stat: 780, jewel: 3, border: 850,
+          },
+        },
+        {
+          op: 'buff',
+          params: {
+            part: { power: [1.5, 1.8], growth: [0.02, 0.02], diff_for_max: 216, parameters: { wis: 1 } },
+            level: 10, wis: 500, jewel: 2,
+          },
+        },
+        {
+          op: 'incoming',
+          params: {
+            con: 600, spr: 550, morale: 5, single: true, enemy_power: 3000, border: 1000,
+            rate: 1.2, attack_buff: 0.3, mitigation: [0.5], roll: 1.1, hit_count: 3,
+          },
+        },
+        { op: 'decay', params: { total: 2_000_000_000 } },
+        { op: 'hit_points', params: { base: 100, landed: 5, native: 5, drive: [0.2, 0.5, 1, 5], support: 0 } },
+        { op: 'effective_cost', params: { base_sp: 12, reduction: 1 } },
+      ],
+    },
+  });
+  assert.equal(batchRes.status, 200, JSON.stringify(batchRes.payload));
+  const [spRes, buffRes, incRes, decRes, odRes, costRes] = batchRes.payload.result.results;
+  assert.equal(spRes.value, calcSkillPower({ pMin: 5842.5, pMax: 11685, gMin: 0.05, gMax: 0.05, level: 10, stat: 780, border: 850, cap: 146, jewel: 3 }));
+  assert.ok(Math.abs(buffRes.value - calcBuffPotency({ pMin: 1.5, pMax: 1.8, gMin: 0.02, gMax: 0.02, level: 10, wis: 500, cap: 216, jewel: 2 })) < 1e-12);
+  assert.equal(incRes.value, calcIncomingDamage({ con: 600, spr: 550, morale: 5, single: true, enemyPower: 3000, border: 1000, rate: 1.2, attackBuff: 0.3, mitigation: [0.5], roll: 1.1, hitCount: 3 }));
+  assert.equal(decRes.credited, calcDamageDecay(2_000_000_000));
+  assert.equal(odRes.value, 750);
+  assert.equal(costRes.value, 11);
+
+  if (fs.existsSync(path.join(defaultRepo, 'local', 'seraph-account.json'))) {
+    const loadoutRes = await pm.handleRoute('hbr-planner', 'POST', '/loadout-check', {
+      body: { styleId: 'YBungo03' },
+    });
+    assert.equal(loadoutRes.status, 200, JSON.stringify(loadoutRes.payload));
+    assert.equal(loadoutRes.payload.result.style, 'YBungo03');
+    assert.ok(loadoutRes.payload.result.slots >= 3);
+  }
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 test('unified calc-damage.mjs formulas match official Ver. 6.14.0 / hbr-planner reference values', () => {
   assert.equal(calcEffectiveBorder({ border: 1000, statDown: 100, isCrit: true }), 900);
   assert.equal(calcEffectiveBorder({ border: 1000, statDown: 100, isCrit: true, admiralBorderDown: 50 }), 850);

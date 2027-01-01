@@ -2,7 +2,7 @@
  * Safe subprocess runner & environment resolver for external hbr-planner CLI.
  * Uses execFile (no shell interpolation) and forces UTF-8 output on Windows.
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -287,4 +287,79 @@ export async function runHbrCli({ pythonPath, repoPath, args, timeoutMs = 120000
       json,
     };
   }
+}
+
+/**
+ * Runs a small JSON-in/JSON-out Python bridge snippet against the external hbr-planner repo.
+ * Avoids shell interpolation and Windows command-line quoting issues by piping JSON over stdin.
+ */
+export function runHbrPython({ pythonPath, repoPath, code, stdinJson = null, timeoutMs = 60000 }) {
+  return new Promise((resolve) => {
+    const child = spawn(pythonPath, ['-c', code], {
+      cwd: repoPath,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        PYTHONUTF8: '1',
+        PYTHONIOENCODING: 'utf-8',
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const outChunks = [];
+    const errChunks = [];
+    let settled = false;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* ignore */ }
+      finish({
+        ok: false,
+        code: 124,
+        stdout: Buffer.concat(outChunks).toString('utf8').trim(),
+        stderr: `Python bridge timed out after ${timeoutMs}ms`,
+        json: null,
+      });
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk) => outChunks.push(chunk));
+    child.stderr.on('data', (chunk) => errChunks.push(chunk));
+    child.on('error', (err) => {
+      finish({
+        ok: false,
+        code: 2,
+        stdout: '',
+        stderr: err.message,
+        json: null,
+      });
+    });
+    child.on('close', (code) => {
+      const stdout = Buffer.concat(outChunks).toString('utf8').trim();
+      const stderr = Buffer.concat(errChunks).toString('utf8').trim();
+      let json = null;
+      if (stdout.startsWith('{') || stdout.startsWith('[')) {
+        try { json = JSON.parse(stdout); } catch { /* keep raw stdout */ }
+      }
+      finish({
+        ok: code === 0,
+        code: typeof code === 'number' ? code : 2,
+        stdout,
+        stderr,
+        json,
+      });
+    });
+
+    child.stdin.on('error', () => { /* ignore EPIPE if child exits early */ });
+    if (stdinJson !== null && stdinJson !== undefined) {
+      child.stdin.end(JSON.stringify(stdinJson), 'utf8');
+    } else {
+      child.stdin.end();
+    }
+  });
 }

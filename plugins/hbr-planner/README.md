@@ -31,7 +31,23 @@ git clone https://github.com/ArrayZoneYour/hbr-planner.git ../hbr-planner
 - **增量导出账号**：生成严格符合 `hbr-planner` 校验规则的 `seraph-account.json`（保留已录入的装备/宝玉/潜能/开花等精细字段），并自动运行 `check-account` 校验
 - **直连同步战斗缓存**：从原表解析积分挑战（普通 + EX）与恒星扫战线，刷新 `data/battles.json`
 - **精确分数线反算**：调用 `python -m hbr score` 计算精确得分或二分反求达标单动伤害
-- **行动轴硬校验与复盘**：调用 `python -m hbr check` / `compare` / 查表工具
+- **底层计算引擎直调**：无需复制上游代码，通过 JSON 桥接直接调用 `hbr.mechanics`（`skill_power` / `buff` / `incoming` / `hit_points`）、`hbr.ex_damage.decay`、`hbr.cost`、`hbr.panel`、`hbr.loadout` 与 `hbr.teams`
+- **补录工作台与 EX 求解**：封装 `workbench`、`solve-ex` 与 `verify-ex`（含退出码 `3` 未过线结果保留）
+
+## 补录精细账号数据（推荐流程）
+
+`export-account` 会从 Seraph `data/roster.json` 同步突破/等级/Master/同步等级，但**不会覆盖**你在工作台录入的精细字段（转生、称号、开花、潜能、宝玉习得、S/A 低星继承卡、增幅器/芯片/饰品实物与开孔）。完整补录步骤：
+
+1. 生成离线工作台 HTML（指向当前导出账号）：
+   ```sh
+   node plugins/hbr-planner/cli.mjs workbench --out local/seraph-workbench.html --overwrite
+   ```
+2. 用浏览器直接打开外部仓库下的 `local/seraph-workbench.html`，按需补录：
+   - 角色：**转生次数**（`reincarnation`）、**称号等级**（`title_rank`）
+   - 风格：**开花**（`blossomed`）、**潜能节点**（`latent_nodes` 0–15）、**宝珠是否完成**（`orb_complete`）及用于继承的低星 S/A 风格
+   - **宝玉技习得**（`orb_activation`）与 **装备库存**（增幅器/芯片/戒指/耳环/手环/项链/专属魂/宝玉/吊饰及开孔属性）
+3. 在工作台中导出 JSON，覆盖保存为 `local/seraph-account.json`（位于外部 `hbr-planner` 目录下）。
+4. 后续每次在 Seraph 更新突破或新卡后执行 `export-account`，会自动**增量合并**，保留上述全部精细补录字段。
 
 ## 命令行用法
 
@@ -42,4 +58,15 @@ node plugins/hbr-planner/cli.mjs map-roster --dry-run
 node plugins/hbr-planner/cli.mjs export-account
 node plugins/hbr-planner/cli.mjs sync-battles --event 108 --at 2027-01-01T14:00+09:00
 node plugins/hbr-planner/cli.mjs score --event 108 --mode normal --at 2027-01-01T14:00+09:00 --turn 7 --rule A --no-break --target 2800000
+node plugins/hbr-planner/cli.mjs panel YBungo03 --all-nodes
+node plugins/hbr-planner/cli.mjs mechanics decay --total 2000000000
+node plugins/hbr-planner/cli.mjs mechanics incoming --con 600 --spr 550 --morale 5 --single --enemy-power 3000 --border 1000 --rate 1.2 --attack-buff 0.3 --hit-count 3 --roll 1.1 --mitigation 0.5
+node plugins/hbr-planner/cli.mjs mechanics hit_points --base 100 --landed 5 --native 5 --drive 0.2,0.5,1,5
+node plugins/hbr-planner/cli.mjs mechanics effective_cost --base-sp 12 --reduction 1
+node plugins/hbr-planner/cli.mjs loadout-check --style YBungo03
+node plugins/hbr-planner/cli.mjs loadout-check --plan ../hbr-planner/examples/plan.json
+node plugins/hbr-planner/cli.mjs teams spec.json
+node plugins/hbr-planner/cli.mjs workbench --out local/seraph-workbench.html --overwrite
+node plugins/hbr-planner/cli.mjs solve-ex --event 108 --at 2027-01-01T14:00+09:00 --rule D --target 1800000 --out local/ex_solve
+node plugins/hbr-planner/cli.mjs verify-ex ../hbr-planner/local/ex_solve/proposal.json --event 108 --at 2027-01-01T14:00+09:00 --rule D --target 1800000 --out local/ex_verify
 ```

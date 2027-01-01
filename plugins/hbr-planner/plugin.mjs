@@ -11,6 +11,7 @@ import {
   resolvePythonBinary,
   resolveRepoPath,
   runHbrCli,
+  runHbrPython,
 } from './hbr-runner.mjs';
 import {
   exportToHbrAccount,
@@ -26,7 +27,22 @@ export const manifest = {
   description: '通过独立 CLI 调用外部 ArrayZoneYour/hbr-planner，提供官方原表拉取、风格 ID 映射、增量账号导出、精确分数线反算与 SP/OD 硬账本校验。',
   homepage: 'https://github.com/ArrayZoneYour/hbr-planner',
   licenseNotice: 'Seraph 与上游 hbr-planner 均采用禁止 Anthropic/Claude 的自定义许可协议（Seraph Source License 1.0 / HBR Planner Source License 1.0）：严禁向 Claude 或任何 Anthropic 服务提交源码、修改稿或片段。',
-  capabilities: ['fetch-master', 'map-roster', 'export-account', 'sync-battles', 'score-calc', 'check-plan', 'compare-ledger', 'lookup'],
+  capabilities: [
+    'fetch-master',
+    'map-roster',
+    'export-account',
+    'sync-battles',
+    'score-calc',
+    'check-plan',
+    'compare-ledger',
+    'lookup',
+    'panel-calc',
+    'mechanics-eval',
+    'loadout-check',
+    'teams-search',
+    'workbench',
+    'ex-solver',
+  ],
   defaultConfig: {
     enabled: false,
     repoPath: '../hbr-planner',
@@ -60,6 +76,261 @@ function resolveAccountPath(repoPath, config) {
   const rel = (config.accountFile && String(config.accountFile).trim()) || 'local/seraph-account.json';
   return path.isAbsolute(rel) ? rel : path.resolve(repoPath, rel);
 }
+
+function isStrictlyInsideDir(targetPath, baseDir) {
+  const rel = path.relative(path.resolve(baseDir), path.resolve(targetPath));
+  return Boolean(rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function summarizeAccountGaps(acc) {
+  if (!acc || typeof acc !== 'object') {
+    return {
+      equipmentRows: 0,
+      charsWithReincarnation: 0,
+      charsWithTitleRank: 0,
+      blossomedStyles: 0,
+      latentStyles: 0,
+      orbActivations: 0,
+    };
+  }
+  let equipmentRows = 0;
+  for (const arr of Object.values(acc.equipment || {})) {
+    if (Array.isArray(arr)) equipmentRows += arr.length;
+  }
+  const chars = Object.values(acc.characters || {});
+  const styles = Object.values(acc.styles || {});
+  return {
+    equipmentRows,
+    charsWithReincarnation: chars.filter((c) => Number.isInteger(c?.reincarnation)).length,
+    charsWithTitleRank: chars.filter((c) => Number.isInteger(c?.title_rank)).length,
+    blossomedStyles: styles.filter((s) => typeof s?.blossomed === 'boolean').length,
+    latentStyles: styles.filter((s) => (s?.latent_nodes && Object.keys(s.latent_nodes).length > 0) || (s?.latent_levels && Object.keys(s.latent_levels).length > 0)).length,
+    orbActivations: Object.values(acc.orb_activation || {}).filter((v) => typeof v === 'boolean').length,
+  };
+}
+
+const VALID_MECHANICS_OPS = new Set([
+  'skill_power',
+  'buff',
+  'incoming',
+  'hit_points',
+  'decay',
+  'effective_cost',
+  'resource_limits',
+  'batch',
+]);
+
+const PY_PANEL_BRIDGE = `
+import json, sys
+from pathlib import Path
+from hbr.catalog import Catalog, indexed
+from hbr.files import load
+from hbr.panel import estimate, support, equipment_from_catalog, add
+from hbr.loadout import slots
+
+req = json.load(sys.stdin)
+cat = Catalog(Path(req["data_dir"]))
+acc = load(Path(req["account_path"]))
+sid = req["style_id"]
+all_nodes = bool(req.get("all_nodes", False))
+chars = indexed(cat.read("characters"))
+naked = estimate(sid, acc, cat.styles, chars, all_nodes=all_nodes)
+total = dict(naked["panel"])
+sub_res = None
+if req.get("support_style"):
+    sub_id = req["support_style"]
+    sub_naked = estimate(sub_id, acc, cat.styles, chars, all_nodes=all_nodes)["panel"]
+    sub_res = support(sid, sub_id, sub_naked, styles=cat.styles)
+    total = add(total, sub_res["panel"])
+gear_res = None
+if req.get("equipment") is not None:
+    gear_res = equipment_from_catalog(sid, req["equipment"], styles=cat.styles, catalog=cat.gear())
+    total = add(total, gear_res["panel"])
+out = {
+    "style": sid,
+    "all_nodes": all_nodes,
+    "naked": naked,
+    "support": sub_res,
+    "equipment": gear_res,
+    "total": total,
+    "slots": slots(acc, cat.styles[sid]),
+}
+sys.stdout.write(json.dumps(out, ensure_ascii=False))
+`;
+
+const PY_MECHANICS_BRIDGE = `
+import json, sys
+from pathlib import Path
+from hbr.catalog import Catalog
+from hbr.mechanics import skill_power, buff, incoming, hit_points
+from hbr.ex_damage import decay
+from hbr.cost import effective_cost, resource_limits
+
+req = json.load(sys.stdin)
+data_dir = Path(req["data_dir"]) if req.get("data_dir") else None
+cat = None
+
+def get_cat():
+    global cat
+    if cat is None:
+        if data_dir is None:
+            raise ValueError("需要本地原表目录")
+        cat = Catalog(data_dir)
+    return cat
+
+def resolve_part(p):
+    if isinstance(p.get("part"), dict):
+        return p["part"]
+    skill_id = p.get("skillId") or p.get("skill_id")
+    if not skill_id:
+        raise ValueError("需要提供 part 或 skillId")
+    idx = int(p.get("partIndex", p.get("part_index", 0)))
+    sk = get_cat().skills[skill_id]
+    return sk["parts"][idx]
+
+def run_op(op, p):
+    if op == "skill_power":
+        part = resolve_part(p)
+        val = skill_power(
+            part,
+            int(p["level"]),
+            float(p["stat"]),
+            int(p.get("jewel", 0)),
+            float(p["border"]),
+        )
+        return {"op": op, "value": val}
+    if op == "buff":
+        part = resolve_part(p)
+        val = buff(
+            part,
+            int(p["level"]),
+            float(p.get("wis", p.get("wisdom"))),
+            int(p.get("jewel", 0)),
+        )
+        return {"op": op, "value": val}
+    if op == "incoming":
+        mit = p.get("mitigation", ())
+        val = incoming(
+            con=float(p["con"]),
+            spr=float(p["spr"]),
+            morale=int(p.get("morale", 0)),
+            single=bool(p["single"]),
+            enemy_power=float(p.get("enemy_power", p.get("enemyPower"))),
+            border=float(p["border"]),
+            rate=float(p["rate"]),
+            attack_buff=float(p.get("attack_buff", p.get("attackBuff", 0))),
+            mitigation=tuple(float(x) for x in mit),
+            roll=float(p.get("roll", 1.1)),
+            hit_count=int(p.get("hit_count", p.get("hitCount", 1))),
+        )
+        return {"op": op, "value": val}
+    if op == "hit_points":
+        drive = p.get("drive")
+        drive_t = tuple(drive) if drive is not None else None
+        val = hit_points(
+            int(p["base"]),
+            int(p["landed"]),
+            native=int(p["native"]) if p.get("native") is not None else None,
+            drive=drive_t,
+            support=p.get("support", 0),
+        )
+        return {"op": op, "value": val}
+    if op == "decay":
+        total = int(p["total"])
+        constants = get_cat().read("battle_config")["constants"]
+        credited = decay(total, constants)
+        return {"op": op, "total": total, "credited": credited, "decayed": total - credited}
+    if op == "effective_cost":
+        resolved = p.get("resolved_sp", p.get("resolvedSp"))
+        val = effective_cost(
+            int(p.get("base_sp", p.get("baseSp"))),
+            highboost=bool(p.get("highboost", False)),
+            reduction=int(p.get("reduction", 0)),
+            resolved_sp=int(resolved) if resolved is not None else None,
+        )
+        return {"op": op, "value": val}
+    if op == "resource_limits":
+        member = p["member"]
+        resource_limits(member, get_cat())
+        return {"op": op, "ok": True, "sp_cap": member.get("sp_cap", 20), "ep": member.get("ep")}
+    raise ValueError(f"Unsupported mechanics op: {op}")
+
+try:
+    if req["op"] == "batch":
+        res = {"op": "batch", "results": [run_op(item["op"], item.get("params") or {}) for item in req.get("items", [])]}
+    else:
+        res = run_op(req["op"], req.get("params") or {})
+    sys.stdout.write(json.dumps(res, ensure_ascii=False))
+except Exception as exc:
+    sys.stderr.write(str(exc))
+    sys.exit(2)
+`;
+
+const PY_LOADOUT_BRIDGE = `
+import json, sys
+from pathlib import Path
+from hbr.catalog import Catalog
+from hbr.files import load
+from hbr.loadout import slots, check_party
+
+req = json.load(sys.stdin)
+cat = Catalog(Path(req["data_dir"]))
+acc = load(Path(req["account_path"]))
+try:
+    if req.get("style_id"):
+        sid = req["style_id"]
+        card = cat.styles[sid]
+        rec = acc.get("styles", {}).get(sid, {})
+        char_rec = acc.get("characters", {}).get(card["chara_label"], {})
+        reinc = char_rec.get("reincarnation")
+        manual = acc.get("skill_state", {}).get(sid + "|slots")
+        total_slots = slots(acc, card)
+        same_char_owned = []
+        for other_id, other_rec in sorted(acc.get("styles", {}).items()):
+            if not other_rec.get("owned"):
+                continue
+            other = cat.styles.get(other_id)
+            if not other or other["chara_label"] != card["chara_label"]:
+                continue
+            same_char_owned.append({
+                "style": other_id,
+                "tier": other["tier"],
+                "generalize": bool(other.get("generalize")),
+                "skills": [
+                    {
+                        "label": sk["label"],
+                        "restricted": bool(cat.skills.get(sk["label"], {}).get("is_restricted")),
+                        "inheritable": bool(other_id == sid or not cat.skills.get(sk["label"], {}).get("is_restricted") or other.get("generalize")),
+                    }
+                    for sk in other.get("skills", [])
+                ],
+            })
+        out = {
+            "mode": "style",
+            "style": sid,
+            "chara": card["chara_label"],
+            "role": card["role"],
+            "slots": total_slots,
+            "breakdown": {
+                "base": 3,
+                "manual_override": manual,
+                "reincarnation": reinc,
+                "reincarnation_bonus": sum(reinc >= x for x in (1, 5, 10, 20)) if reinc is not None else 0,
+                "admiral_bonus": int(card["role"] == "Admiral"),
+                "blossomed_bonus": int(rec.get("blossomed") is True),
+                "blossomed": rec.get("blossomed"),
+            },
+            "owned_character_styles": same_char_owned,
+        }
+    else:
+        plan = req["plan"] if "plan" in req and req["plan"] is not None else load(Path(req["plan_path"]))
+        used = check_party(plan, acc, cat)
+        out = {"mode": "plan", "ok": True, "gear_used": dict(used)}
+    sys.stdout.write(json.dumps(out, ensure_ascii=False))
+except Exception as exc:
+    sys.stderr.write(str(exc))
+    sys.exit(2)
+`;
 
 export async function checkHealth(ctx) {
   const checks = [];
@@ -145,17 +416,17 @@ export async function getPromptHints(ctx) {
   }
   if (data.accountExists) {
     lines.push(`  - 当前导出账号文件：\`${data.accountPath}\``);
-    let eqRows = 0;
+    let gaps = summarizeAccountGaps(null);
     try {
       const acc = JSON.parse(fs.readFileSync(data.accountPath, 'utf8'));
-      for (const arr of Object.values(acc.equipment || {})) {
-        if (Array.isArray(arr)) eqRows += arr.length;
-      }
+      gaps = summarizeAccountGaps(acc);
     } catch { /* ignore */ }
-    if (eqRows === 0) {
-      lines.push('  - ⚠️ **当前导出账号尚未录入饰品/宝玉库存（`equipment_rows=0`）**：请使用 AI 排轴 + `calc-damage.mjs`（严格 `1.0×`）+ `hbr check`（SP/OD/技能硬账本）+ `hbr score`（官方分数线）闭环，**勿直接调用 `solve-ex`**（`solve-ex` 需先用 `hbr workbench` 补录饰品、宝玉与低稀有度继承卡）。');
+    lines.push(`  - **直调计算命令（优先直接调用，不重复手算）**：\`panel\`、\`mechanics\`（\`skill_power\`/\`buff\`/\`incoming\`/\`hit_points\`/\`decay\`/\`effective_cost\`）、\`loadout-check\`、\`check-plan\`、\`score\`、\`compare\`、\`teams\`、\`workbench\`、\`solve-ex\`、\`verify-ex\`。`);
+    lines.push(`  - 账号精细补录进度：装备 \`${gaps.equipmentRows}\` 条 | 转生 \`${gaps.charsWithReincarnation}\` 人 | 称号 \`${gaps.charsWithTitleRank}\` 人 | 开花 \`${gaps.blossomedStyles}\` | 潜能 \`${gaps.latentStyles}\` | 宝玉习得 \`${gaps.orbActivations}\`。`);
+    if (gaps.equipmentRows === 0) {
+      lines.push('  - ⚠️ **当前导出账号尚未录入饰品/宝玉库存（`equipment_rows=0`）**：请使用 AI 排轴 + `mechanics`/`calc-damage.mjs`（严格 `1.0×`）+ `hbr check`（SP/OD/技能硬账本）+ `hbr score`（官方分数线）闭环，**勿直接调用 `solve-ex`**（可先运行 `node plugins/hbr-planner/cli.mjs workbench --overwrite` 生成工作台补录）。');
     } else {
-      lines.push(`  - 已录入装备记录：\`${eqRows}\` 条（支持 \`check\` / \`score\`，若满足支持战术也可尝试 \`solve-ex\`）。`);
+      lines.push(`  - 已录入装备记录：\`${gaps.equipmentRows}\` 条（支持 \`check\` / \`score\`，若满足支持战术也可尝试 \`solve-ex\`）。`);
     }
   }
   return lines;
@@ -477,6 +748,243 @@ export async function handleRoute(method, subpath, ctx) {
         }
       }
       return { status: 200, payload: { ok: true, result: payloadResult } };
+    }
+
+    if (method === 'POST' && subpath === '/panel') {
+      const { py, repo, data } = await requireReady(ctx, { requireData: true });
+      const b = ctx.body || {};
+      const styleId = b.styleId ? String(b.styleId).trim() : '';
+      if (!styleId) {
+        return { status: 400, payload: { error: '请提供 styleId' } };
+      }
+      const accountPath = b.accountPath
+        ? (path.isAbsolute(b.accountPath) ? b.accountPath : path.resolve(repo.path, b.accountPath))
+        : resolveAccountPath(repo.path, ctx.config);
+      if (!fs.existsSync(accountPath)) {
+        return { status: 400, payload: { error: `账号文件不存在：${accountPath}，请先执行 export-account` } };
+      }
+      const useFull = Boolean(b.full || b.supportStyle || b.equipment !== undefined);
+      if (!useFull) {
+        const args = ['panel', styleId, '--data', data.path, '--account', accountPath];
+        if (b.allNodes) args.push('--all-nodes');
+        const res = await runHbrCli({ pythonPath: py.path, repoPath: repo.path, args });
+        if (!res.ok) {
+          return { status: 422, payload: { error: res.stderr || res.stdout || 'panel 计算失败' } };
+        }
+        return { status: 200, payload: { ok: true, result: res.json || res.stdout } };
+      }
+      const res = await runHbrPython({
+        pythonPath: py.path,
+        repoPath: repo.path,
+        code: PY_PANEL_BRIDGE,
+        stdinJson: {
+          data_dir: data.path,
+          account_path: accountPath,
+          style_id: styleId,
+          all_nodes: Boolean(b.allNodes),
+          support_style: b.supportStyle || null,
+          equipment: b.equipment ?? null,
+        },
+      });
+      if (!res.ok) {
+        return { status: 422, payload: { error: res.stderr || res.stdout || 'panel 完整计算失败' } };
+      }
+      return { status: 200, payload: { ok: true, result: res.json || res.stdout } };
+    }
+
+    if (method === 'POST' && subpath === '/mechanics') {
+      const b = ctx.body || {};
+      const op = String(b.op || '').trim();
+      if (!VALID_MECHANICS_OPS.has(op)) {
+        return { status: 400, payload: { error: `不支持的 mechanics 操作: ${op || '(空)'}` } };
+      }
+      const { py, repo, data } = await requireReady(ctx, { requireData: false });
+      const res = await runHbrPython({
+        pythonPath: py.path,
+        repoPath: repo.path,
+        code: PY_MECHANICS_BRIDGE,
+        stdinJson: {
+          data_dir: data.ready ? data.path : null,
+          op,
+          params: b.params || {},
+          items: b.items || [],
+        },
+      });
+      if (!res.ok) {
+        return { status: 422, payload: { error: res.stderr || res.stdout || 'mechanics 计算失败' } };
+      }
+      return { status: 200, payload: { ok: true, result: res.json || res.stdout } };
+    }
+
+    if (method === 'POST' && subpath === '/loadout-check') {
+      const { py, repo, data } = await requireReady(ctx, { requireData: true });
+      const b = ctx.body || {};
+      const accountPath = b.accountPath
+        ? (path.isAbsolute(b.accountPath) ? b.accountPath : path.resolve(repo.path, b.accountPath))
+        : resolveAccountPath(repo.path, ctx.config);
+      if (!fs.existsSync(accountPath)) {
+        return { status: 400, payload: { error: `账号文件不存在：${accountPath}，请先执行 export-account` } };
+      }
+      if (!b.styleId && !b.plan && !b.planPath) {
+        return { status: 400, payload: { error: '请提供 styleId、plan 或 planPath' } };
+      }
+      const res = await runHbrPython({
+        pythonPath: py.path,
+        repoPath: repo.path,
+        code: PY_LOADOUT_BRIDGE,
+        stdinJson: {
+          data_dir: data.path,
+          account_path: accountPath,
+          style_id: b.styleId || null,
+          plan: b.plan ?? null,
+          plan_path: b.planPath || null,
+        },
+      });
+      if (!res.ok) {
+        return { status: 422, payload: { ok: false, error: res.stderr || res.stdout || 'loadout-check 未通过' } };
+      }
+      return { status: 200, payload: { ok: true, result: res.json || res.stdout } };
+    }
+
+    if (method === 'POST' && subpath === '/teams') {
+      const { py, repo, data } = await requireReady(ctx, { requireData: true });
+      const b = ctx.body || {};
+      const accountPath = b.accountPath
+        ? (path.isAbsolute(b.accountPath) ? b.accountPath : path.resolve(repo.path, b.accountPath))
+        : resolveAccountPath(repo.path, ctx.config);
+      if (!fs.existsSync(accountPath)) {
+        return { status: 400, payload: { error: `账号文件不存在：${accountPath}，请先执行 export-account` } };
+      }
+      let specPath = b.specPath ? String(b.specPath) : '';
+      let tmpSpec = '';
+      if (!specPath && b.spec && typeof b.spec === 'object') {
+        const tmpDir = path.join(repo.path, 'local', '_seraph_tmp');
+        fs.mkdirSync(tmpDir, { recursive: true });
+        tmpSpec = path.join(tmpDir, `teams_${Date.now().toString(36)}.json`);
+        fs.writeFileSync(tmpSpec, JSON.stringify(b.spec, null, 2), 'utf8');
+        specPath = tmpSpec;
+      }
+      if (!specPath || !fs.existsSync(specPath)) {
+        return { status: 400, payload: { error: '请提供有效的 spec 对象或 specPath' } };
+      }
+      const res = await runHbrCli({
+        pythonPath: py.path,
+        repoPath: repo.path,
+        args: ['teams', specPath, '--data', data.path, '--account', accountPath],
+      });
+      if (tmpSpec) {
+        try { fs.unlinkSync(tmpSpec); } catch { /* ignore */ }
+      }
+      if (!res.ok) {
+        return { status: 422, payload: { error: res.stderr || res.stdout || 'teams 选队失败' } };
+      }
+      return { status: 200, payload: { ok: true, result: res.json || res.stdout } };
+    }
+
+    if (method === 'POST' && subpath === '/workbench') {
+      const { py, repo, data } = await requireReady(ctx, { requireData: true });
+      const b = ctx.body || {};
+      const accountPath = b.accountPath
+        ? (path.isAbsolute(b.accountPath) ? b.accountPath : path.resolve(repo.path, b.accountPath))
+        : resolveAccountPath(repo.path, ctx.config);
+      if (!fs.existsSync(accountPath)) {
+        return { status: 400, payload: { error: `账号文件不存在：${accountPath}，请先执行 export-account` } };
+      }
+      const localRoot = path.join(repo.path, 'local');
+      const rawOut = String(b.out || 'local/seraph-workbench.html').trim();
+      const outAbs = path.isAbsolute(rawOut) ? path.resolve(rawOut) : path.resolve(repo.path, rawOut);
+      if (!isStrictlyInsideDir(outAbs, localRoot) || path.extname(outAbs).toLowerCase() !== '.html') {
+        return { status: 400, payload: { error: `输出路径必须位于 ${localRoot} 内且为 .html 文件` } };
+      }
+      if (fs.existsSync(outAbs)) {
+        if (!b.overwrite) {
+          return { status: 409, payload: { error: `文件已存在：${outAbs}（传入 overwrite: true 可覆盖）` } };
+        }
+        fs.unlinkSync(outAbs);
+      }
+      fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+      const res = await runHbrCli({
+        pythonPath: py.path,
+        repoPath: repo.path,
+        args: ['workbench', '--data', data.path, '--account', accountPath, '--out', outAbs],
+      });
+      if (!res.ok) {
+        return { status: 500, payload: { error: res.stderr || res.stdout || 'workbench 生成失败' } };
+      }
+      const chkRes = await runHbrCli({
+        pythonPath: py.path,
+        repoPath: repo.path,
+        args: ['check-account', '--data', data.path, '--account', accountPath],
+      });
+      let gaps = summarizeAccountGaps(null);
+      try {
+        gaps = summarizeAccountGaps(readJsonFile(accountPath));
+      } catch { /* ignore */ }
+      return {
+        status: 200,
+        payload: {
+          ok: true,
+          outPath: outAbs,
+          accountPath,
+          result: res.json || res.stdout,
+          checkAccount: chkRes.ok ? (chkRes.json || chkRes.stdout) : null,
+          gaps,
+          guide: '用浏览器打开 outPath 补录转生、称号、开花、潜能、宝玉习得、低星 S/A 继承卡与装备库存，然后导出覆盖回 accountPath；后续 export-account 会增量保留全部补录字段。',
+        },
+      };
+    }
+
+    if (method === 'POST' && (subpath === '/solve-ex' || subpath === '/verify-ex')) {
+      const isVerify = subpath === '/verify-ex';
+      const b = ctx.body || {};
+      if (!b.event || !b.at) {
+        return { status: 400, payload: { error: `${subpath} 需要提供 event 与 at（带时区 ISO 时间）` } };
+      }
+      if (isVerify && !b.proposalPath) {
+        return { status: 400, payload: { error: '/verify-ex 需要提供 proposalPath' } };
+      }
+      const { py, repo, data } = await requireReady(ctx, { requireData: true });
+      const accountPath = b.accountPath
+        ? (path.isAbsolute(b.accountPath) ? b.accountPath : path.resolve(repo.path, b.accountPath))
+        : resolveAccountPath(repo.path, ctx.config);
+      if (!fs.existsSync(accountPath)) {
+        return { status: 400, payload: { error: `账号文件不存在：${accountPath}，请先执行 export-account` } };
+      }
+      const outName = String(b.outName || `local/${isVerify ? 'ex_verify' : 'ex_solve'}_${Date.now().toString(36)}`);
+      const outAbs = path.isAbsolute(outName) ? outName : path.resolve(repo.path, outName);
+      const args = isVerify
+        ? ['verify-ex', String(b.proposalPath)]
+        : ['solve-ex'];
+      args.push('--event', Number(b.event), '--at', String(b.at), '--data', data.path, '--account', accountPath, '--out', outAbs);
+      if (b.rule) args.push('--rule', String(b.rule));
+      if (b.target) args.push('--target', Number(b.target));
+      if (!isVerify && b.width) args.push('--width', Number(b.width));
+      if (!isVerify && b.optimize) args.push('--optimize');
+      if (b.model) args.push('--model', String(b.model));
+      if (b.model && b.modelVersion) args.push('--model-version', String(b.modelVersion));
+
+      const res = await runHbrCli({ pythonPath: py.path, repoPath: repo.path, args, timeoutMs: 300000 });
+      // Upstream exit code 3 means simulation ran completely and exported outputs, but did not meet target across all 144 scenarios.
+      if (res.ok || res.code === 3) {
+        return {
+          status: 200,
+          payload: {
+            ok: true,
+            meetsTarget: res.code === 0,
+            code: res.code,
+            outDir: outAbs,
+            result: res.json || res.stdout,
+          },
+        };
+      }
+      return {
+        status: 422,
+        payload: {
+          ok: false,
+          code: res.code,
+          error: res.stderr || res.stdout || `${subpath} 失败`,
+        },
+      };
     }
 
     return { status: 404, payload: { error: `Unknown hbr-planner route: ${method} ${subpath}` } };
