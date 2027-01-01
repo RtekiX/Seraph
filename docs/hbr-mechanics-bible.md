@@ -51,23 +51,27 @@ $$\text{Final Damage} = \text{Base}(S, B_{\text{eff}}) \times B_{\text{atk}} \ti
 | **标准无倾向** | $S = \dfrac{\text{STR} + \text{DEX}}{2}$ | 常规斩/突/打与普攻 |
 | **单属性依赖**（`〇〇依存`） | $S = \text{INT} / \text{VIT} / \text{LCK} / \text{SPR}$ | 如部分智力/体力炮、治疗攻击 |
 
-敌方有效边界（Effective Border）：
-$$B_{\text{eff}} = \text{Enemy Border} - \text{StatDown} - 50 \cdot \mathbb{I}_{\text{crit}}$$
+敌方有效边界（Effective Border，**Ver. 6.14.0 / `hbr-planner` 统一口径**）：
+$$B_{\text{eff}} = \text{Enemy Border} - \max\!\left(\text{StatDown},\; 50 \cdot \mathbb{I}_{\text{crit}}\right) - \text{AdmiralBorderDown}$$
 
-- **降维（StatDown）**：如 `ハッキング` / `魔王への畏怖` / `蝕` / `厄` 等（最高 **`-100`**），**同种降维不叠加**，重复施放仅刷新回合。
-- **暴击破界红利**：触发暴击时，**等效敌方 Border 强制 `-50`**！这就是为什么在高难战斗中暴击（或必暴）不仅是 `×1.50` 起步，更是跨越 Border 断崖的关键手段。
+- **降维（StatDown）与暴击 `-50` 取高不叠加！**（来自 `battle_config.json` 与 `hbr/ex_damage.py`：`limit = max(fear, 50 if crit else 0)`；挂上 `ハッキング` / `魔王への畏怖` `-100` 后，暴击 `-50` 不再额外叠加成 `-150`！）
+- **提督专属降边界（`SPECIAL_STATUS_BORDER_REFP_DOWN_BY_ADMIRAL = 50`）** 属于独立机制，可单独减少有效边界。
+- 同种降维（`-100`）仍不与自身叠加，重复施放仅刷新回合。
 
-### 2.2 分段伤害曲线（严格 `1.0×` 基准模型）
+### 2.2 分段伤害曲线（官方 `6.14.0` 连续曲线模型）
 
-设技能最小基础威力为 $P_{\min}$，最大基础威力为 $P_{\max}$，属性差上限为 $\text{Cap}$（`hbr.quest` 每个技能会列出这三个值）：
+设技能基础威力为 $P_{\min}, P_{\max}$，属性差上限为 $\text{Cap}$，成长系数为 $g_{\min}, g_{\max}$，技能等级为 $\text{SLv}$，宝珠等级为 $J \in [0, 9]$（令 $\Delta = S - B_{\text{eff}}$）：
 
-1. **断崖区（$S < B_{\text{eff}}$）** — 跌得非常狠，到 $B_{\text{eff}} - \frac{\text{Cap}}{2}$ 直接锁死 **`1` 伤害/Hit**：
-   $$\text{Base} = \max\!\left(1,\; P_{\min} \times \left(1 - \frac{B_{\text{eff}} - S}{\text{Cap}/2}\right)\right)$$
-2. **线性爬坡区（$B_{\text{eff}} \le S < B_{\text{eff}} + \text{Cap}$）** — 从 $P_{\min}$ 线性升至 $P_{\max}$：
-   $$\text{Base} = P_{\min} + (P_{\max} - P_{\min}) \times \frac{S - B_{\text{eff}}}{\text{Cap}}$$
-3. **满威力区 / 软衰减区（$S \ge B_{\text{eff}} + \text{Cap}$）**：
-   - 保守 `1.0×` 排轴验算直接取 $\text{Base} = P_{\max}$。
-   - **Ver. 5.11.0+ 注记**：官方撤废了严格硬封顶，超出 $B_{\text{eff}} + \text{Cap}$ 后并非完全零收益，而是转为大幅衰减的长尾增长；但在实战规划中把 `Border + Cap` 当作“满额达标线”依然最稳妥。
+1. **低于边界区（$\Delta < 0$）** — 按完整 `Cap` 线性跌落至 `1` 伤害（旧版 `Cap/2` 过陡，已修正对齐官方 `hbr/mechanics.py`）：
+   $$\text{Base} = \max\!\left(1,\; P_{\min,\text{SLv}} \times \left(1 + \frac{\Delta}{\text{Cap}}\right)\right)$$
+2. **线性爬坡区（$0 \le \Delta < \text{Cap}$）** — 从 $P_{\min,\text{SLv}}$ 线性升至 $P_{\max,\text{SLv}}$：
+   $$\text{Base} = P_{\min,\text{SLv}} + (P_{\max,\text{SLv}} - P_{\min,\text{SLv}}) \times \frac{\Delta}{\text{Cap}}$$
+3. **超 Cap 长尾衰减区（$\Delta \ge \text{Cap}$）** — 官方 `define_values.json` `MAX_POWER_GRAD_ATTACK = 25`（即每超 `1` 点 `+0.25%`）：
+   $$\text{Base} = P_{\max,\text{SLv}} \times \left(1 + 0.0025 \times (\Delta - \text{Cap})\right)$$
+   *（保守规划仍可设 `clampAtCap: true` 截断在 $P_{\max,\text{SLv}}$。）*
+4. **宝珠强化加成（`J = 0..9`）**：以 $\text{Cap}_J = \text{Cap} + 20J$ 另算 `bonus`，追加 $\lfloor 100 \times (\text{Base} + \max(0, \text{bonus}) \times 0.02J) \rfloor / 100$。
+5. **10 亿单发伤害衰减（`damage_decay_threshold = 1,000,000,000`）**：单次技能合计伤害超过 **`10 亿`** 时按官方指数公式压缩：
+   $$\text{Credited} = \left\lfloor 2{,}000{,}000{,}000 - 2{,}013{,}752{,}707 \cdot e^{-7 \times 10^{-10} \cdot \text{Total}} \right\rfloor$$
 
 #### 数值直觉示例（假设 $P_{\min} = 2000, P_{\max} = 10000, \text{Cap} = 150, B_{\text{eff}} = 700$）
 
@@ -102,7 +106,7 @@ $$B_{\text{eff}} = \text{Enemy Border} - \text{StatDown} - 50 \cdot \mathbb{I}_{
 | 乘区符号 | 中文名 | 内部构成（组内加算 `+`） | 叠层/上限规则 | Ver. 5.11.0+ 关键细节 |
 |---|---|---|---|---|
 | **`B_atk`** | **统一攻击 Buff 桶** | `1 + 技能攻击力UP + 属性技能攻击力UP + 领域/阵(Field/Zone) + 心眼 + 山脇様のしもべ(+40%) + 蓄力(Charge) + 超越(+300%) + 士气/被动增伤` | 技攻/属攻最多各叠 2 层（`単独発動` 占 2 格）；领域同时仅 1 个；Charge 仅 1 层 | **`+20%` Buff 增幅**（超越 / High Boost / 宝珠）**只乘** `技能攻击力UP` 与 `属性技能攻击力UP`，**不乘** Field、心眼、`しもべ`、暴伤！ |
-| **`B_deb`** | **统一防御 Debuff 桶** | `1 + 回合普减防 + 回合属减防 + 永续普/属减防(独立物种) + DP减防 + 回合脆弱 + 永续脆弱(独立物种)` | 回合类普减/属减/脆弱最多各叠 2 层；**永续类为独立物种**，不被回合类顶掉 | **`+20%` Debuff 增幅 / `侵食(+25%)`** **只乘** 普减防与属减防，**不乘** 脆弱！ |
+| **`B_deb`** | **统一防御 Debuff 桶** | `1 + 回合普减防 + 回合属减防 + 永续普/属减防(独立物种) + DP减防 + 回合脆弱 + 永续脆弱(独立物种)` | 回合类普减/属减/脆弱最多各叠 2 层；**永续类为独立物种**，不被回合类顶掉 | **官方 6.14.0 统一口径**：`+20%` Debuff 增幅（超越 `MAX_DEBUFF_UP = 0.2` / 共鸣 / 侵食）对 **`DefenseDown` 与 `Fragile` 均乘算放大**（宝珠减防另乘 `1 + 0.02×J`）。 |
 | **`M_crit`** | **暴击伤害区** | `1.50 + 普通暴伤UP + 属性暴伤UP` | 普暴伤/属暴伤各叠 2 层；`単独発動` 互斥取高（如超越 `+100%` 与最中 `+150%` 不叠加，取 `150%`） | **暴击率** 无 Buff 时基础极低/接近 0%，需靠暴率拐、Charge 或超越/必暴覆盖；`LCK` 不直接提供通用暴击率。 |
 | **`M_funnel`** | **连击区（`連撃`）** | `1 + 总连击段数 × 单段倍率` | 最多叠 **2 次**（小 `6%` / 中 `12%` / 大 `25%` / 特大 `50%`） | **独立乘算！** 同时增加真实 Hit 数 → 同步多攒 **OD 槽** 与多加 **破坏率**（追加段约带原攻击破坏率系数）。 |
 | **`M_weak`** | **物理/属性弱点与降抗区** | `(1 + 物理耐性修正) × (1 + 属性基础弱点 + 属性耐性DOWN)` | **物理弱点 × 元素弱点 = 乘算**（如 `1.5 × 2.0 = 3.0×` 或 `1.5 × 1.5 = 2.25×`）；基础弱点与降抗之间 **加算** | `耐性打ち消し` 会先将正抗性归零再施加耐性 DOWN（`吸収` 除外）；`山脇様のしもべ +40%` 属 **心眼 → `B_atk`**，不在本区！ |
@@ -148,10 +152,10 @@ $$B_{\text{eff}} = \text{Enemy Border} - \text{StatDown} - 50 \cdot \mathbb{I}_{
 - **Buff 与治疗（主要看 `INT`）**：
   - 传统基准参考：`Cap_INT ≈ 160 + 消费SP × 8`（叠加宝珠强化偏移）。
   - Ver. 5.11.0+ 取消硬上限但阈值以上衰减极大 → 绝大多数成型 SS Buffer 轻松触及高收益区（如七瀨七海 `祈りの花` 约 `INT ≥ 216` 即满拐），多余词条优先补 `VIT/SPR`。
-- **Debuff（主要看 `(2×INT + LCK)/3` 或技能指定 `INT`/`LCK` 权重）**：
-  - 传统基准参考：`Cap ≈ 敌方 Border + 105 + 消费SP × 3`（叠加宝珠强化偏移；实际各技能以 `hbr.quest` 参数为准）。
+- **Debuff（官方 `hbr/panel.py` 等权口径：`(INT + LCK) / 2`，或依技能 `parameters` 指定权重）**：
+  - 传统基准参考：`Cap ≈ 敌方 Border + 105 + 消费SP × 3`（叠加宝珠强化偏移；实际各技能以原表 `parameters` 与 `diff_for_max` 为准）。
   - 当加权值低于 **`Enemy Border - StatDown`** 时，严格按 **最低下限（Floor）** 结算（普减 `30%`、属减 `45%`、脆弱 `42%`）。
-  - 脆弱类技能对 `LCK` / `INT` 要求尤为敏感，低突 Debuffer 在高 Border EX 本中必须保守按下限验算。
+  - **纯智力 Buff 软衰减与宝珠**：超过 `Cap` 后按 `MAX_POWER_GRAD_BUFF = 2`（`0.0002/pt`）长尾增长，宝珠另加 `0.04×J`（上限 `+60×J`）。
 
 ### 4.4 永续物种与 Debuff 计时器
 
@@ -219,6 +223,23 @@ $$\Delta \text{DR} = \text{Skill\_DR} \times \text{Enemy\_DR\_Rate} \times (1 + 
 | **基础/常驻效果** | 满 `100%` 后生效 | **T1 起常驻**：全技能 **`-1 SP`**、常驻 High Boost（技攻/Buff+20%/Debuff+20%/治疗+50%）、全属性最高 **`+50`**（与士气 `+50` 叠加 = `+100`！） |
 | **满槽爆发效果** | ① OD **`+100%`**<br>② 必暴 + 暴伤 **`+100%`**（非叠加）+ 破坏上限 **`+300%`**（永久）<br>③ 攻击力 **`+300%`**（并入 `B_atk`）<br>④ 破坏率获取 `+10%`<br>⑤ 攻 Buff / 减防 Debuff 效果 **`+20%`** | ① 解锁 **后卫同步行动**（单回合最多 **6 人同时出手**）<br>② 必暴 + 暴伤 UP<br>③ 一次性 OD **`+100%`** |
 | **最适用场景** | 短期高速爆发（T1–T3 启动）、跨部队混搭同属体系 | 无对应提督（如光/闇/无属/31C 魔王队）、高 Border 缺 `+50` 面板、多动长线轴 |
+
+---
+
+## 第六章：Ver. 6.14.0 官方表 / `hbr-planner` 与旧版手册统一对照表
+
+| 机制项 | 旧版 Seraph 估算口径 | **现行统一官方口径（`battle_config` / `define_values` / `hbr-planner`）** | 影响 |
+|---|---|---|---|
+| **有效边界 `B_eff`** | `Border - StatDown - 50`（叠加 `-150`） | **`Border - max(StatDown, Crit ? 50 : 0) - AdmiralBorderDown`**（不叠加） | 对高 Border 面板门槛更严格（多出 `50` 点） |
+| **破界断崖斜率** | `pMin × (1 - (B_eff - S) / (Cap / 2))` | **`max(1, baseLow × (1 + (S - B_eff) / Cap))`** | 旧版偏悲观约 2× |
+| **超 Cap 软成长** | 硬截断于 `pMax` | **`baseHigh × (1 + 0.0025 × (delta - Cap))`**（`MAX_POWER_GRAD_ATTACK = 25`） | 可选 `clampAtCap: true` 保守验算 |
+| **Buff 智力软成长** | 固定封顶 | **`scaledHigh × (1 + 0.0002 × (wis - Cap))`** + 宝珠 `0.04×J` | 精准对齐原表 |
+| **Debuff 面板权重** | `(2×INT + LCK) / 3` | **`(INT + LCK) / 2`**（或依 `part.parameters`） | 对齐 `hbr/panel.py` |
+| **`debuffEffectUp` 作用域** | 仅乘减防，不乘脆弱 | **同时乘 `DefenseDown` 与 `Fragile`**（另含宝珠 `1 + 0.02×J`） | 对齐 `hbr/ex_damage.py` |
+| **单发 10 亿伤害衰减** | 未建模 | **>`1B` 指数压缩**（`2e9 - 2.013752707e9 × exp(-7e-10 × total)`） | 避免 EX 超大伤害高估 |
+| **EX 属性超越 DR 上限** | 易漏算为 `600%` | **基础 `600%` + 超越满槽 `+300%` = `900%`**（`×9.00`） | 高难爆发相差 **`×1.50`** |
+| **积分挑战「单动最大伤害」** | 易误算为单人单发 | **同一行动窗口（如一次 OD5）内全前排合计，破盾击不计溢出/破坏** | 不跨自然/追加/OD 合并 |
+| **永续降抗（`ResistDown`）** | 易遗漏 | 与原生弱点加算（例 `-150%` + `-45%` = **`2.95×`**） | 额外 **`×1.18~1.24`** 独立乘区 |
 
 ---
 

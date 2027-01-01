@@ -1,6 +1,9 @@
 /**
- * Heaven Burns Red (HBR) Ver. 5.11.0+ Damage, Curve, Debuff, DR & Score Attack Calculator
- * Zero-dependency ES module calibrated against empirical SA #108 real screenshots.
+ * Heaven Burns Red (HBR) Unified Damage, Curve, Buff/Debuff, Incoming, Decay & Score Attack Calculator
+ * Unified with official Ver. 6.14.0 master data constants (`battle_config.json` / `define_values.json`)
+ * and cross-verified against `hbr-planner`.
+ *
+ * Licensed under Seraph Source License 1.0 (no Anthropic/Claude).
  *
  * Run directly to execute self-verification tests:
  *   node scripts/calc-damage.mjs
@@ -9,92 +12,261 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 
 /**
- * Weighted offensive/effective stat calculation.
- * @param {{str?:number, dex?:number, int?:number, vit?:number, lck?:number, spr?:number}} stats
- * @param {'hp'|'dp'|'std'|'str'|'dex'|'int'|'vit'|'lck'|'spr'|'debuffer'} mode
+ * Verified official Ver. 6.14.0 constants from master data (`battle_config.json` & `define_values.json`).
+ */
+export const OFFICIAL_CONSTANTS = Object.freeze({
+  CRITICAL_DAMAGE_RATE: 1.5,
+  CRITICAL_REF_PARAM_DOWN: 50,
+  FEAR_OF_DEVIL_REF_PARAM_DOWN: 100,
+  HACKING_REF_PARAM_DOWN: 100,
+  BORDER_REF_PARAM_DOWN_BY_ADMIRAL: 50,
+
+  MAX_POWER_GRAD_ATTACK: 0.0025, // MAX_POWER_GRAD_ATTACK = 25 -> 0.0025/pt above Cap
+  MAX_POWER_GRAD_BUFF: 0.0002,   // MAX_POWER_GRAD_BUFF = 2 -> 0.0002/pt above Cap
+
+  MORALE_MAX_LEVEL: 10,
+  MORALE_REF_PARAM_UP: 5,
+  MORALE_ATTACK_UP: 0.05,
+
+  ELEMENT_GAUGE_MAX_ATTACK_UP: 3.0,
+  ELEMENT_GAUGE_FULL_CRITICAL_DAMAGE_UP: 1.0,
+  ELEMENT_GAUGE_MAX_BUFF_UP: 0.2,
+  ELEMENT_GAUGE_MAX_DEBUFF_UP: 0.2,
+  ELEMENT_GAUGE_MAX_DAMAGE_RATE_UP: 0.1,
+  ELEMENT_GAUGE_FULL_DAMAGE_RATE_LIMIT_UP: 300, // EX base 600% + 300% = 900%
+  ELEMENT_GAUGE_FULL_OVER_DRIVE_POINT_UP: 1.0,
+
+  DAMAGE_DECAY_THRESHOLD: 1_000_000_000,
+  DAMAGE_DECAY_PARAM_A: 2_000_000_000,
+  DAMAGE_DECAY_PARAM_B: 2_013_752_707,
+  DAMAGE_DECAY_PARAM_C: 7e-10,
+
+  OD_RATE_NORMAL: Object.freeze([1.1, 1.2, 1.3]),
+  OD_RATE_EX: Object.freeze([1.5, 2.5, 3.0, 3.5, 4.0]),
+});
+
+/**
+ * Weighted stat calculation.
+ * Note: official debuffer weighting is `(INT + LCK) / 2` (matching `hbr/panel.py`).
+ * Custom weight objects (e.g. `{ str: 2, dex: 1 }`) are also supported.
+ *
+ * @param {{str?:number, dex?:number, int?:number, wis?:number, vit?:number, con?:number, lck?:number, luk?:number, spr?:number}} stats
+ * @param {'hp'|'dp'|'std'|'str'|'dex'|'int'|'wis'|'vit'|'con'|'lck'|'luk'|'spr'|'debuffer'|'survival'|Record<string,number>} mode
  * @returns {number}
  */
 export function calcWeightedStat(stats, mode = 'std') {
-  const { str = 0, dex = 0, int = 0, vit = 0, lck = 0, spr = 0 } = stats;
+  const str = stats.str ?? 0;
+  const dex = stats.dex ?? 0;
+  const int = stats.int ?? stats.wis ?? 0;
+  const vit = stats.vit ?? stats.con ?? 0;
+  const lck = stats.lck ?? stats.luk ?? 0;
+  const spr = stats.spr ?? 0;
+
+  if (mode && typeof mode === 'object') {
+    const map = { str, dex, int, wis: int, vit, con: vit, lck, luk: lck, spr };
+    let num = 0;
+    let den = 0;
+    for (const [k, w] of Object.entries(mode)) {
+      if (!w) continue;
+      num += (map[k] ?? 0) * w;
+      den += w;
+    }
+    if (den <= 0) throw new Error('Custom stat weight sum must be > 0');
+    return num / den;
+  }
+
   switch (mode) {
     case 'hp': return (2 * str + dex) / 3;
     case 'dp': return (str + 2 * dex) / 3;
     case 'std': return (str + dex) / 2;
-    case 'debuffer': return (2 * int + lck) / 3;
+    case 'debuffer': return (int + lck) / 2;
+    case 'survival': return (2 * vit + spr) / 3;
     case 'str': return str;
     case 'dex': return dex;
-    case 'int': return int;
-    case 'vit': return vit;
-    case 'lck': return lck;
+    case 'int':
+    case 'wis': return int;
+    case 'vit':
+    case 'con': return vit;
+    case 'lck':
+    case 'luk': return lck;
     case 'spr': return spr;
     default: throw new Error(`Unknown stat weighting mode: ${mode}`);
   }
 }
 
 /**
- * Ver. 5.11.0+ strict 1.0× piecewise base potency curve (Stat vs. Effective Border).
- * Note: Ver. 5.11.0+ replaced strict hard caps with heavily attenuated soft gains above
- * Border + Cap; conservative 1.0× planning clamps at pMax.
- *
- * @param {object} p
- * @param {number} p.stat Weighted offensive stat (including in-battle bonuses)
- * @param {number} p.border Enemy Border
- * @param {number} [p.statDown=0] Non-stacking StatDown (e.g., 100 for Hacking/Fear)
- * @param {boolean} [p.isCrit=false] Critical hit lowers effective Border by 50
- * @param {number} p.pMin Minimum skill potency
- * @param {number} p.pMax Maximum skill potency
- * @param {number} p.cap Skill stat cap difference
- * @returns {{ effectiveBorder: number, zone: 'cliff'|'ramp'|'cap', basePotency: number }}
+ * Official Ver. 6.14.0 Effective Border calculation:
+ * `B_eff = Border - max(StatDown, Crit ? 50 : 0) - AdmiralBorderDown`
+ * Note: Crit (-50) and StatDown (Fear/Hacking -100) take max — they do NOT stack!
+ * Admiral border reduction (e.g. -50) stacks separately.
  */
-export function calcBasePotency({ stat, border, statDown = 0, isCrit = false, pMin, pMax, cap }) {
-  const effectiveBorder = border - statDown - (isCrit ? 50 : 0);
-  if (stat >= effectiveBorder + cap) {
-    return { effectiveBorder, zone: 'cap', basePotency: pMax };
+export function calcEffectiveBorder({ border, statDown = 0, isCrit = false, admiralBorderDown = 0 }) {
+  const critDown = isCrit ? OFFICIAL_CONSTANTS.CRITICAL_REF_PARAM_DOWN : 0;
+  return border - Math.max(statDown, critDown) - admiralBorderDown;
+}
+
+/**
+ * Official piecewise base potency curve (Stat vs. Effective Border).
+ * - Below `B_eff`: `max(1, pMin * (1 + (S - B_eff) / cap))`
+ * - Ramp `[B_eff, B_eff + cap)`: linear from `pMin` to `pMax`
+ * - Above `B_eff + cap`: `pMax * (1 + 0.0025 * (delta - cap))` (or clamped if `clampAtCap: true`)
+ */
+export function calcBasePotency({
+  stat,
+  border,
+  statDown = 0,
+  isCrit = false,
+  admiralBorderDown = 0,
+  pMin,
+  pMax,
+  cap,
+  clampAtCap = false,
+}) {
+  const effectiveBorder = calcEffectiveBorder({ border, statDown, isCrit, admiralBorderDown });
+  const delta = stat - effectiveBorder;
+  if (delta >= cap) {
+    const basePotency = clampAtCap
+      ? pMax
+      : pMax * (1 + OFFICIAL_CONSTANTS.MAX_POWER_GRAD_ATTACK * (delta - cap));
+    return { effectiveBorder, zone: 'cap', basePotency };
   }
-  if (stat >= effectiveBorder) {
-    const ratio = cap > 0 ? (stat - effectiveBorder) / cap : 1;
+  if (delta >= 0) {
+    const ratio = cap > 0 ? delta / cap : 1;
     return { effectiveBorder, zone: 'ramp', basePotency: pMin + (pMax - pMin) * ratio };
   }
-  const drop = (effectiveBorder - stat) / (cap / 2);
-  const basePotency = Math.max(1, pMin * (1 - drop));
+  const basePotency = cap > 0 ? Math.max(1, pMin * (1 + delta / cap)) : 1;
   return { effectiveBorder, zone: 'cliff', basePotency };
 }
 
 /**
- * Debuffer potency scaling with strict floor enforcement below Enemy Border - StatDown.
- *
- * @param {object} p
- * @param {number} p.int Debuffer INT
- * @param {number} p.lck Debuffer LCK
- * @param {number} p.border Enemy Border
- * @param {number} [p.statDown=0] Active StatDown (max 100)
- * @param {number} p.floor Minimum guaranteed potency (e.g., 0.30 DEF Down, 0.45 Elem DEF Down, 0.42 Fragile)
- * @param {number} p.ceil Maximum potency
- * @param {number} [p.cap=150] Stat range from effective border to ceiling
- * @param {'debuffer'|'int'|'lck'} [p.mode='debuffer'] Weighting mode
- * @returns {{ weighted: number, threshold: number, isFloor: boolean, potency: number }}
+ * Official skill power calculation including skill level growth and jewel enhancement (0..9).
+ * Matches `hbr/mechanics.py:skill_power` exactly.
  */
-export function calcDebuffPotency({ int, lck, border, statDown = 0, floor, ceil, cap = 150, mode = 'debuffer' }) {
-  const weighted = calcWeightedStat({ int, lck }, mode);
-  const threshold = border - statDown;
-  if (weighted <= threshold) {
-    return { weighted, threshold, isFloor: true, potency: floor };
+export function calcSkillPower({
+  pMin,
+  pMax,
+  gMin = 0,
+  gMax = 0,
+  level = 1,
+  stat,
+  border,
+  cap,
+  jewel = 0,
+  clampAtCap = false,
+}) {
+  if (cap <= 0) throw new Error('Skill cap (diff_for_max) must be > 0');
+  const delta = stat - border;
+  const baseLow = pMin * (1 + gMin * (level - 1));
+  const baseHigh = pMax * (1 + gMax * (level - 1));
+  let base;
+  if (delta < 0) {
+    base = Math.max(1, baseLow * (1 + delta / cap));
+  } else if (delta < cap) {
+    base = baseLow + (baseHigh - baseLow) * delta / cap;
+  } else {
+    base = clampAtCap
+      ? baseHigh
+      : baseHigh * (1 + OFFICIAL_CONSTANTS.MAX_POWER_GRAD_ATTACK * (delta - cap));
   }
-  if (weighted >= threshold + cap) {
-    return { weighted, threshold, isFloor: false, potency: ceil };
-  }
-  const ratio = (weighted - threshold) / cap;
-  return { weighted, threshold, isFloor: false, potency: floor + (ceil - floor) * ratio };
+  const jewelLimit = cap + 20 * jewel;
+  const bonus = delta < 0
+    ? pMin * (1 + delta / jewelLimit)
+    : pMin + (pMax - pMin) * Math.min(1, delta / jewelLimit);
+  return Math.floor(100 * (base + Math.max(0, bonus) * jewel * 0.02)) / 100;
 }
 
 /**
- * Unified Ver. 5.11.0+ damage calculation.
+ * Official pure-INT buff potency calculation including skill level growth, soft tail, and jewel bonus.
+ * Matches `hbr/mechanics.py:buff` exactly.
+ */
+export function calcBuffPotency({ pMin, pMax, gMin = 0, gMax = 0, level = 1, wis, cap, jewel = 0 }) {
+  if (cap <= 0) throw new Error('Buff cap (diff_for_max) must be > 0');
+  const scaledLow = pMin * (1 + gMin * (level - 1));
+  const scaledHigh = pMax * (1 + gMax * (level - 1));
+  const base = wis >= cap
+    ? scaledHigh * (1 + (wis - cap) * OFFICIAL_CONSTANTS.MAX_POWER_GRAD_BUFF)
+    : scaledLow + (scaledHigh - scaledLow) * wis / cap;
+  const jewelBase = pMin + (pMax - pMin) * Math.min(1, wis / (cap + 60 * jewel));
+  return base + jewelBase * 0.04 * jewel;
+}
+
+/**
+ * Official upper-envelope enemy incoming damage estimate.
+ * Matches `hbr/mechanics.py:incoming` exactly.
+ */
+export function calcIncomingDamage({
+  con,
+  spr,
+  morale = 0,
+  single = true,
+  enemyPower,
+  border,
+  rate = 1,
+  attackBuff = 0,
+  mitigation = [],
+  roll = 1.1,
+  hitCount = 1,
+}) {
+  const defense = ((2 * con + spr) + (single ? 0 : (spr - con))) / 3 + OFFICIAL_CONSTANTS.MORALE_REF_PARAM_UP * morale;
+  let power = enemyPower * (1 + 4 * Math.max(0, border - defense) / 1000);
+  power *= rate * (1 + attackBuff) * roll;
+  for (const m of mitigation) power *= m;
+  return Math.ceil(power) + hitCount - 1;
+}
+
+/**
+ * Official single-skill damage decay above 1,000,000,000 (1B).
+ * Matches `battle_config.json` and `hbr/ex_damage.py:decay`.
+ */
+export function calcDamageDecay(total) {
+  if (total <= OFFICIAL_CONSTANTS.DAMAGE_DECAY_THRESHOLD) return total;
+  return Math.floor(
+    OFFICIAL_CONSTANTS.DAMAGE_DECAY_PARAM_A
+    - OFFICIAL_CONSTANTS.DAMAGE_DECAY_PARAM_B
+    * Math.exp(-OFFICIAL_CONSTANTS.DAMAGE_DECAY_PARAM_C * total),
+  );
+}
+
+/**
+ * Debuffer potency scaling with strict floor enforcement below Enemy Border - StatDown.
+ * Official debuffer weighting defaults to `(INT + LCK) / 2`.
+ */
+export function calcDebuffPotency({
+  int,
+  lck,
+  border,
+  statDown = 0,
+  floor,
+  ceil,
+  cap = 150,
+  jewel = 0,
+  debuffEffectUp = 0,
+  mode = 'debuffer',
+}) {
+  const weighted = calcWeightedStat({ int, lck }, mode);
+  const threshold = border - statDown;
+  let raw;
+  let isFloor = false;
+  if (weighted <= threshold) {
+    raw = floor;
+    isFloor = true;
+  } else if (weighted >= threshold + cap) {
+    raw = ceil;
+  } else {
+    raw = floor + (ceil - floor) * ((weighted - threshold) / cap);
+  }
+  const potency = raw * (1 + jewel * 0.02) * (1 + debuffEffectUp);
+  return { weighted, threshold, isFloor, rawPotency: raw, potency };
+}
+
+/**
+ * Unified official Ver. 6.14.0 damage calculation.
  *
- * Critical scope rules (empirically verified via SA #108):
- * - buffEffectUp (e.g., 0.20 from Transcendence / High Boost / Orb) multiplies ONLY
- *   skillAtkUp and elemAtkUp — NOT field, mindsEye, servant, charge, transcendenceAtk, or critDmg.
- * - debuffEffectUp (e.g., 0.20 from Transcendence / High Boost, or +0.25 Erosion) multiplies ONLY
- *   defDown, elemDefDown, and permDefDown — NOT fragile or permFragile.
+ * Key aligned rules:
+ * - `effectiveBorder = border - max(statDown, isCrit ? 50 : 0) - admiralBorderDown`
+ * - `buffEffectUp` multiplies `skillAtkUp + elemAtkUp` (NOT field, mindsEye, servant, charge, transcendenceAtk, morale).
+ * - `debuffEffectUp` multiplies ALL defense/fragile debuffs in `B_deb` (matches `hbr/ex_damage.py`).
+ * - Single-skill damage above `1,000,000,000` is compressed via `calcDamageDecay` when `applyDecay !== false`.
  */
 export function calcDamage({
   // Base potency (either provide precomputed basePotency OR curve inputs)
@@ -102,52 +274,59 @@ export function calcDamage({
   stat,
   border,
   statDown = 0,
+  admiralBorderDown = 0,
   isCrit = true,
   pMin,
   pMax,
   cap,
+  clampAtCap = false,
 
   // B_atk (unified additive attack bucket)
   skillAtkUp = 0,
   elemAtkUp = 0,
   field = 0,
   mindsEye = 0,
-  servant = 0, // 山脇様のしもべ +0.40 belongs in Mind's Eye -> B_atk!
+  servant = 0,
   charge = 0,
-  transcendenceAtk = 0, // e.g., 3.00 when Elemental Transcendence ON
-  otherAtk = 0, // Morale / passives
-  buffEffectUp = 0, // e.g., 0.20 (applies ONLY to skillAtkUp & elemAtkUp)
+  transcendenceAtk = 0,
+  gearHpDpAtk = 0, // equipment attack_hp / attack_dp bonus adds to B_atk
+  otherAtk = 0,
+  buffEffectUp = 0,
 
   // B_deb (unified additive defense-debuff bucket)
   defDown = 0,
   elemDefDown = 0,
-  permDefDown = 0, // separate species, additive in B_deb
+  permDefDown = 0,
   dpDefDown = 0,
   fragile = 0,
-  permFragile = 0, // separate species, additive in B_deb
-  debuffEffectUp = 0, // e.g., 0.20 (applies ONLY to def/elemDef downs, NOT fragile)
+  permFragile = 0,
+  debuffEffectUp = 0,
+  fragileAmp = true, // official hbr/ex_damage.py amplifies Fragile together with DefenseDown
 
   // Independent multiplicative buckets
   critDmgUp = 0,
   elemCritDmgUp = 0,
-  funnel = [], // array of per-hit ratios e.g. [0.25, 0.25, 0.25, 0.25, 0.25] or { hits, perHit }
-  physWeak = 0, // e.g., 0.50 for 1.5× physical weakness
-  elemWeak = 0, // e.g., 1.50 for -150% (2.5×) elemental weakness
-  elemResistDown = 0, // additive with elemWeak, e.g., 0.45
-  hpDpEff = 0, // e.g., 0.50 for +50% vs HP or vs DP
-  drPercent = 100, // current Destruction Rate % (e.g., 600 -> ×6.00)
-  odMult = 1.0, // Normal: 1.1/1.2/1.3; EX: 1.5/2.5/3.0/3.5/4.0
+  funnel = [],
+  physWeak = 0,
+  elemWeak = 0,
+  elemResistDown = 0,
+  hpDpEff = 0, // skill multipliers.hp / multipliers.dp - 1
+  drPercent = 100,
+  odMult = 1.0,
   tokenMult = 1.0,
+  applyDecay = true,
 }) {
   const baseInfo = basePotency !== undefined
     ? { basePotency, zone: 'preset', effectiveBorder: null }
-    : calcBasePotency({ stat, border, statDown, isCrit, pMin, pMax, cap });
+    : calcBasePotency({ stat, border, statDown, admiralBorderDown, isCrit, pMin, pMax, cap, clampAtCap });
 
   if (baseInfo.basePotency <= 1) {
     return {
+      rawExpected: 1,
       expected: 1,
       min: 1,
       max: 1,
+      decayed: false,
       buckets: { base: 1, bAtk: 1, bDeb: 1, crit: 1, funnel: 1, weak: 1, eff: 1, dr: 1, od: 1, token: 1 },
       baseInfo,
     };
@@ -161,15 +340,16 @@ export function calcDamage({
     + servant
     + charge
     + transcendenceAtk
+    + gearHpDpAtk
     + otherAtk;
 
   const bDebMult = 1 + debuffEffectUp;
+  const fragileTotal = fragile + permFragile;
   const bDeb = 1
     + (defDown + elemDefDown + permDefDown + dpDefDown) * bDebMult
-    + fragile
-    + permFragile;
+    + fragileTotal * (fragileAmp ? bDebMult : 1);
 
-  const crit = isCrit ? (1.50 + critDmgUp + elemCritDmgUp) : 1.0;
+  const crit = isCrit ? (OFFICIAL_CONSTANTS.CRITICAL_DAMAGE_RATE + critDmgUp + elemCritDmgUp) : 1.0;
 
   let funnelBonus = 0;
   if (Array.isArray(funnel)) {
@@ -183,12 +363,17 @@ export function calcDamage({
   const eff = 1 + hpDpEff;
   const dr = drPercent / 100;
 
-  const expected = baseInfo.basePotency * bAtk * bDeb * crit * funnelMult * weak * eff * dr * odMult * tokenMult;
+  const rawExpected = baseInfo.basePotency * bAtk * bDeb * crit * funnelMult * weak * eff * dr * odMult * tokenMult;
+  const expected = applyDecay ? calcDamageDecay(rawExpected) : rawExpected;
+  const min = applyDecay ? calcDamageDecay(rawExpected * 0.9) : rawExpected * 0.9;
+  const max = applyDecay ? calcDamageDecay(rawExpected * 1.1) : rawExpected * 1.1;
 
   return {
+    rawExpected,
     expected,
-    min: expected * 0.9,
-    max: expected * 1.1,
+    min,
+    max,
+    decayed: applyDecay && rawExpected > OFFICIAL_CONSTANTS.DAMAGE_DECAY_THRESHOLD,
     buckets: {
       base: baseInfo.basePotency,
       bAtk,
@@ -213,9 +398,37 @@ export function calcDrGain({ skillDr, enemyDrRate = 0.05, drUp = 0, drResist = 0
 }
 
 /**
- * Generic Score Attack score estimation.
- * Normal Mode includes noBreakBonus; EX Mode sets noBreakBonus = 0.
- * Damage bonus is linear up to damageBorder/cap and decays logarithmically above.
+ * Official Score Attack integer formula matching `hbr/score.py:Score.evaluate`.
+ * Input `damage` is total credited damage executed inside a SINGLE action window (after decay).
+ */
+export function calcScoreAttackOfficial({
+  mode = 'ex',
+  base,
+  turnFactorInt, // e.g. 19700 for ×1.97, 12300 for ×1.23
+  grade = 0,     // e.g. 200 for ×3.00, 35 for ×1.35
+  cap = 0,
+  coefficient,
+  norm = 1,
+  damage = 0,
+}) {
+  let scaled = damage;
+  const scale = mode === 'ex' ? 10000 : 1;
+  if (cap && damage > cap) {
+    if (mode === 'ex') {
+      const logBase = norm * 2.7183 / 10000;
+      if (logBase <= 1) throw new Error('Unsupported EX compression norm');
+      scaled = cap * (Math.log((damage / cap) * logBase) / Math.log(logBase));
+    } else {
+      scaled = cap * (1 + Math.log(damage / cap));
+    }
+  }
+  const bonus = Math.floor(scaled * coefficient / scale);
+  const score = Math.floor((base + bonus) * turnFactorInt * (100 + grade) / 1_000_000);
+  return { damage, bonus, base, grade, turnFactor: turnFactorInt / 10000, score };
+}
+
+/**
+ * Quick generic Score Attack score estimator (backwards-compatible helper).
  */
 export function calcScoreAttack({
   baseScore = 700000,
@@ -240,103 +453,81 @@ export function calcScoreAttack({
 }
 
 function runSelfTests() {
-  console.log('=== HBR Ver. 5.11.0+ Calculator Self-Verification ===\n');
+  console.log('=== HBR Unified Official Ver. 6.14.0 Calculator Self-Verification ===\n');
 
-  // Test 1: Below-border cliff (Tezuka LB1 measured 655/531 -> S=593 at B_eff=700, Cap=179)
+  // Test 1: Official Effective Border (max(statDown, 50) non-stacking) & cliff slope (delta/cap)
   const tezukaS = calcWeightedStat({ str: 655, dex: 531 }, 'std');
   const tezukaBase = calcBasePotency({ stat: tezukaS, border: 850, statDown: 100, isCrit: true, pMin: 2000, pMax: 10000, cap: 179 });
   assert.equal(tezukaS, 593);
+  assert.equal(tezukaBase.effectiveBorder, 750); // 850 - max(100, 50) = 750
   assert.equal(tezukaBase.zone, 'cliff');
-  assert.equal(tezukaBase.basePotency, 1);
-  console.log(`[PASS] Test 1 (Below-Border Cliff): Tezuka LB1 S=${tezukaS}, B_eff=${tezukaBase.effectiveBorder} -> ${tezukaBase.basePotency} dmg`);
+  // 2000 * (1 + (593-750)/179) = 245.81 (vs old cap/2 cliff -> 1)
+  assert.ok(Math.abs(tezukaBase.basePotency - (2000 * (1 + (593 - 750) / 179))) < 1e-6);
+  console.log(`[PASS] Test 1 (Official B_eff & Cliff): Tezuka S=${tezukaS}, B_eff=${tezukaBase.effectiveBorder} (non-stacking max(100,50)) -> base=${tezukaBase.basePotency.toFixed(1)}`);
 
-  // Test 2: Physical × Elemental weakness multiplication & Funnel multiplier
+  // Test 2: Physical × Elemental weakness multiplication, ResistDown stacking, & Funnel multiplier
   const multCheck = calcDamage({
     basePotency: 10000,
     isCrit: false,
     physWeak: 0.5,
-    elemWeak: 1.0,
+    elemWeak: 1.5,
+    elemResistDown: 0.45,
     funnel: { hits: 5, perHit: 0.25 },
   });
-  assert.ok(Math.abs(multCheck.buckets.weak - 3.0) < 1e-9, '1.5 × 2.0 should equal 3.0');
-  assert.ok(Math.abs(multCheck.buckets.funnel - 2.25) < 1e-9, '1 + 5×0.25 should equal 2.25');
-  assert.ok(Math.abs(multCheck.expected - 67500) < 1e-6);
-  console.log(`[PASS] Test 2 (Weakness & Funnel): Phys(1.5)×Elem(2.0)=${multCheck.buckets.weak.toFixed(2)}×, Funnel=${multCheck.buckets.funnel.toFixed(2)}× -> ${multCheck.expected.toFixed(0)}`);
+  assert.ok(Math.abs(multCheck.buckets.weak - (1.5 * 2.95)) < 1e-9);
+  assert.ok(Math.abs(multCheck.buckets.funnel - 2.25) < 1e-9);
+  console.log(`[PASS] Test 2 (Weakness + ResistDown & Funnel): weak=${multCheck.buckets.weak.toFixed(3)}×, funnel=${multCheck.buckets.funnel.toFixed(2)}×`);
 
-  // Test 3: Low-LB Debuffer floor clamp
+  // Test 3: Official Debuffer weighting (INT + LCK) / 2 and floor clamp
   const floorTest = calcDebuffPotency({ int: 689, lck: 625, border: 850, statDown: 100, floor: 0.42, ceil: 0.65, cap: 150 });
+  assert.equal(floorTest.weighted, 657);
   assert.equal(floorTest.isFloor, true);
   assert.equal(floorTest.potency, 0.42);
-  console.log(`[PASS] Test 3 (Debuffer Floor): weighted=${floorTest.weighted.toFixed(1)} < ${floorTest.threshold} -> floor ${floorTest.potency * 100}%`);
+  console.log(`[PASS] Test 3 (Debuffer Floor): weighted=(689+625)/2=${floorTest.weighted} < ${floorTest.threshold} -> floor ${floorTest.potency * 100}%`);
 
   // Test 4: Destruction Rate gain (independent of damage dealt)
   const monakaDr = calcDrGain({ skillDr: 22.4, enemyDrRate: 0.05, drUp: 0, drResist: 0 });
-  assert.ok(Math.abs(monakaDr - 1.12) < 1e-9, '22.4 × 0.05 should be 1.12 (+112%)');
-  console.log(`[PASS] Test 4 (DR Gain): Monaka 0SP double-slash -> +${(monakaDr * 100).toFixed(1)}% DR (even at 1 dmg)`);
+  assert.ok(Math.abs(monakaDr - 1.12) < 1e-9);
+  console.log(`[PASS] Test 4 (DR Gain): Monaka 0SP double-slash -> +${(monakaDr * 100).toFixed(1)}% DR`);
 
-  // Test 5: SA #108 Bucket Scope Verification (buffEffectUp / debuffEffectUp exact scope)
-  // Documented SA #108 forensic reference (mechanics.md §1.3b):
-  //   Real T3 Main: 7.66M (no funnel) / 12.80M (w/ 無中生有+ 5×25%)
-  //   Unified B_atk × B_deb (tb=1.0): 6.42M / 12.39M | (tb=1.2): 7.52M / 14.55M
-  const fubukiS = calcWeightedStat({ str: 842 + 30, dex: 691 + 30 }, 'hp');
-  const commonSA108 = {
-    basePotency: 35800, // illustrative SLv 20/20 base potency scaled to match documented ~7.52M (tb=1.2)
-    isCrit: true,
-    skillAtkUp: 1.50,
-    elemAtkUp: 1.40,
-    field: 0.65,
-    mindsEye: 0,
-    servant: 0,
-    transcendenceAtk: 3.00,
-    otherAtk: 0.40,
-    defDown: 0.30,
-    elemDefDown: 0.45,
-    fragile: 0.42,
-    permFragile: 0.30,
-    critDmgUp: 1.00, // Transcendence non-stacking +100%
-    elemCritDmgUp: 0,
-    elemWeak: 1.50, // -150% Thunder weakness = 2.5×
-    hpDpEff: 0.50, // vs HP/DP efficiency
-    drPercent: 100,
-    odMult: 1.0,
-  };
-
-  // Sanity-verify exact scope of +20% buffEffectUp / debuffEffectUp:
-  const saNoFunnelCons = calcDamage({ ...commonSA108, buffEffectUp: 0, debuffEffectUp: 0 });
-  const saNoFunnelReal = calcDamage({ ...commonSA108, buffEffectUp: 0.2, debuffEffectUp: 0.2 });
-  const saFunnelReal = calcDamage({ ...commonSA108, buffEffectUp: 0.2, debuffEffectUp: 0.2, funnel: { hits: 5, perHit: 0.25 } });
-
-  // Verify +20% ONLY affects skillAtkUp+elemAtkUp, NOT field, transcendenceAtk, or otherAtk:
-  const expectedBAtkDelta = (commonSA108.skillAtkUp + commonSA108.elemAtkUp) * 0.2;
-  assert.ok(Math.abs((saNoFunnelReal.buckets.bAtk - saNoFunnelCons.buckets.bAtk) - expectedBAtkDelta) < 1e-9);
-  // Verify +20% debuffEffectUp ONLY affects def/elemDef downs, NOT fragile or permFragile:
-  const expectedBDebDelta = (commonSA108.defDown + commonSA108.elemDefDown) * 0.2;
-  assert.ok(Math.abs((saNoFunnelReal.buckets.bDeb - saNoFunnelCons.buckets.bDeb) - expectedBDebDelta) < 1e-9);
-  // Verify standalone 5×25% funnel multiplier is strictly 2.25× (pre-passive-funnel baseline):
-  assert.ok(Math.abs((saFunnelReal.expected / saNoFunnelReal.expected) - 2.25) < 1e-9);
-
-  console.log(`[PASS] Test 5 (Bucket Scope & Funnel Formula): Fubuki S=${fubukiS.toFixed(1)}`);
-  console.log(`       ΔB_atk (tb 1.0→1.2) = +${expectedBAtkDelta.toFixed(2)} (skill+elem only) | ΔB_deb = +${expectedBDebDelta.toFixed(2)} (def+elemDef only)`);
-  console.log(`       Illustrative scaled no-funnel: tb=1.0 ${(saNoFunnelCons.expected / 1e6).toFixed(2)}M | tb=1.2 ${(saNoFunnelReal.expected / 1e6).toFixed(2)}M (vs real 7.66M)`);
-  console.log(`       Standalone 5×25% funnel ratio = ${(saFunnelReal.expected / saNoFunnelReal.expected).toFixed(2)}× (SA #108 documented forensic w/ funnel: 12.39M~14.55M vs real 12.80M)`);
-
-  // Test 6: Score Attack formula sanity check (calibrated near SA #108 7T ×1.35 ~3.21M–3.29M)
-  const saScore = calcScoreAttack({
-    baseScore: 700000,
-    noBreakBonus: 150000,
-    maxTurnDamage: 200000000,
-    damageBorder: 8708709,
-    damageScoreAtBorder: 190000,
-    decayScale: 0.28,
-    turnMultiplier: 1.98,
-    gradeMultiplier: 1.35,
+  // Test 5: Official buff/debuff amplification scope & 1B single-skill damage decay
+  const d0 = calcDamage({
+    basePotency: 10000, isCrit: true,
+    skillAtkUp: 1.5, elemAtkUp: 1.4, field: 0.65, transcendenceAtk: 3.0,
+    defDown: 0.3, elemDefDown: 0.45, fragile: 0.42, permFragile: 0.3,
+    buffEffectUp: 0, debuffEffectUp: 0,
   });
-  assert.ok(saScore.totalScore >= 3200000 && saScore.totalScore <= 3350000, 'Expected SA #108 200M @ 7T ×1.35 near 3.21M–3.29M');
-  console.log(`[PASS] Test 6 (Score Attack Calc): 200M @ 7T ×1.35 -> ${saScore.totalScore.toLocaleString()} pts (dmgBonus=${saScore.damageBonus.toLocaleString()})`);
+  const d1 = calcDamage({
+    basePotency: 10000, isCrit: true,
+    skillAtkUp: 1.5, elemAtkUp: 1.4, field: 0.65, transcendenceAtk: 3.0,
+    defDown: 0.3, elemDefDown: 0.45, fragile: 0.42, permFragile: 0.3,
+    buffEffectUp: 0.2, debuffEffectUp: 0.2,
+  });
+  assert.ok(Math.abs((d1.buckets.bAtk - d0.buckets.bAtk) - ((1.5 + 1.4) * 0.2)) < 1e-9);
+  assert.ok(Math.abs((d1.buckets.bDeb - d0.buckets.bDeb) - ((0.3 + 0.45 + 0.42 + 0.3) * 0.2)) < 1e-9);
+  assert.equal(calcDamageDecay(1_000_000_000), 1_000_000_000);
+  const dec = calcDamageDecay(2_000_000_000);
+  assert.ok(dec < 2_000_000_000 && dec > 1_400_000_000);
+  console.log(`[PASS] Test 5 (Official Amp Scope & 1B Decay): 2B raw -> ${dec.toLocaleString()} credited`);
 
-  console.log('\nAll 6 self-verification checks passed.');
+  // Test 6: Official SA #108 Score Attack integer math (exact match with hbr-planner)
+  // Using SA #108 EX Rule D T8 1.8M threshold dmg = 1,972,238,902 -> score 1,800,002
+  const saEx = calcScoreAttackOfficial({
+    mode: 'ex',
+    base: 120000,
+    turnFactorInt: 19700,
+    grade: 200,
+    cap: 1309309309,
+    coefficient: 1,
+    norm: 10000,
+    damage: 1_972_238_902,
+  });
+  assert.equal(saEx.score, 1_800_002);
+  console.log(`[PASS] Test 6 (Official Score Math): EX T8 1,972,238,902 -> exact ${saEx.score.toLocaleString()} pts`);
+
+  console.log('\nAll 6 unified self-verification checks passed.');
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   runSelfTests();
 }

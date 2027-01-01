@@ -11,6 +11,14 @@ import {
 } from '../plugins/hbr-planner/mapper.mjs';
 import { syncBattleModeFromMaster } from '../lib/master-sync.mjs';
 import { recalculateRosterStats } from '../scripts/roster-estimator.mjs';
+import {
+  calcBuffPotency,
+  calcDamageDecay,
+  calcEffectiveBorder,
+  calcIncomingDamage,
+  calcScoreAttackOfficial,
+  calcSkillPower,
+} from '../scripts/calc-damage.mjs';
 
 function makeTempDir(prefix = 'seraph-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -362,4 +370,20 @@ test('recalculateRosterStats uses official gameLabel for SS1 bonus and growth ov
   assert.equal(styles[1].estimatedStats.ss1Lb4Bonus, true);
   assert.equal(styles[1].estimatedStats.levelCap, 180);
   assert.equal(styles[2].estimatedStats.template, 'INT_SPR');
+});
+
+test('unified calc-damage.mjs formulas match official Ver. 6.14.0 / hbr-planner reference values', () => {
+  assert.equal(calcEffectiveBorder({ border: 1000, statDown: 100, isCrit: true }), 900);
+  assert.equal(calcEffectiveBorder({ border: 1000, statDown: 100, isCrit: true, admiralBorderDown: 50 }), 850);
+  assert.equal(calcSkillPower({ pMin: 5842.5, pMax: 11685, gMin: 0.05, gMax: 0.05, level: 10, stat: 900, border: 850, cap: 146, jewel: 3 }), 11808.5);
+  assert.equal(calcSkillPower({ pMin: 5842.5, pMax: 11685, gMin: 0.05, gMax: 0.05, level: 10, stat: 780, border: 850, cap: 146, jewel: 3 }), 4641.31);
+  assert.equal(calcSkillPower({ pMin: 5842.5, pMax: 11685, gMin: 0.05, gMax: 0.05, level: 10, stat: 1050, border: 850, cap: 146, jewel: 3 }), 19921.47);
+  assert.ok(Math.abs(calcBuffPotency({ pMin: 1.5, pMax: 1.8, gMin: 0.02, gMax: 0.02, level: 10, wis: 180, cap: 216, jewel: 2 }) - 2.197857142857143) < 1e-9);
+  assert.ok(Math.abs(calcBuffPotency({ pMin: 1.5, pMax: 1.8, gMin: 0.02, gMax: 0.02, level: 10, wis: 500, cap: 216, jewel: 2 }) - 2.3886432) < 1e-9);
+  assert.equal(calcIncomingDamage({ con: 600, spr: 550, morale: 5, single: true, enemyPower: 3000, border: 1000, rate: 1.2, attackBuff: 0.3, mitigation: [0.5], roll: 1.1, hitCount: 3 }), 6609);
+  assert.equal(calcDamageDecay(2_000_000_000), 1_503_414_696);
+  const scoreRes = calcScoreAttackOfficial({
+    mode: 'ex', base: 120000, turnFactorInt: 19700, grade: 200, cap: 1309309309, coefficient: 1, norm: 10000, damage: 1_972_238_902,
+  });
+  assert.equal(scoreRes.score, 1_800_002);
 });

@@ -17,16 +17,16 @@ Let $S$ be the weighted attack stat (including in-battle bonuses such as Score A
 - **DP-eff skills**: $S = \frac{\text{STR} + 2 \times \text{DEX}}{3}$
 - **Standard skills**: $S = \frac{\text{STR} + \text{DEX}}{2}$ (or single stat such as `1×INT` / `1×VIT` / `1×LCK` as listed on `hbr.quest`)
 
-Let $B_{\text{eff}} = \text{Enemy Border} - \text{StatDown} - 50\text{ (if Crit)}$.
+Let $B_{\text{eff}} = \text{Enemy Border} - \max(\text{StatDown},\; 50\text{ if Crit}) - \text{AdmiralBorderDown}$ *(unified with official Ver. 6.14.0 `battle_config.json` & `hbr-planner`: Crit `-50` and StatDown `-100` take `max` and do **NOT** stack!)*
 - **StatDown (`ハッキング` / `魔王への畏怖` / `蝕` / `厄`)**: **Does NOT stack with itself** (max `-100` from Hacking/Fear/Undermine; recasting refreshes duration).
-- **Piecewise Base Damage** (for skill with $P_{\min}, P_{\max}, \text{Cap}$):
-  1. $S \ge B_{\text{eff}} + \text{Cap}$: $\text{Base} = P_{\max}$ *(Ver. 5.11.0+ removed the strict hard cap in favor of heavily attenuated soft diminishing returns above the threshold; conservative `1.0×` calculations still treat $P_{\max}$ as the verified baseline.)*
-  2. $B_{\text{eff}} \le S < B_{\text{eff}} + \text{Cap}$: $\text{Base} = P_{\min} + (P_{\max} - P_{\min}) \times \frac{S - B_{\text{eff}}}{\text{Cap}}$
-  3. $S < B_{\text{eff}}$: Drops steeply to `1` damage per hit at $S \le B_{\text{eff}} - \frac{\text{Cap}}{2}$:
-     $$\text{Base} = \max\!\left(1,\; P_{\min} \times \left(1 - \frac{B_{\text{eff}} - S}{\text{Cap}/2}\right)\right)$$
-- **Penetration Critical (`貫通クリティカル`)**: Guarantees Critical Hit (`-50` Border) and deals fixed `400%`/`450%`/`500%` omni-weakness damage regardless of resistances, triggers Mind's Eye & Fragile, does NOT get elemental buffs/fields (except non-elemental fields like Rice Field), **and still checks against `Enemy Border + Cap`** (does NOT ignore Border).
-- **Skill Level (`SLv`)**: Raising skill level from Lv.1 to Lv.10/20 adds `+15% ~ +25%` max potency (`hbr.quest` defaults to Lv.10; maxed `SLv 20` raises `Pmax` by roughly `+18%` over Lv.10). Does not affect Destruction Rate gain.
-- **Strict `1.0×` Rule**: Always validate DP Breaks and HP Kills strictly at `1.0×` formula output. Never apply ad-hoc global multipliers (like `×2.75`) to justify an otherwise failing break or kill. If a Debuffer's weighted `INT/LCK` is below `Enemy Border - StatDown`, use the skill's **minimum floor** potency (e.g., `42%` Fragile, `30%` DEF Down, `45%` Elem DEF Down).
+- **Admiral Border Reduction**: Separate status (`SPECIAL_STATUS_BORDER_REFP_DOWN_BY_ADMIRAL = 50`).
+- **Piecewise Base Damage** (for skill with $P_{\min}, P_{\max}, \text{Cap}$ and $\Delta = S - B_{\text{eff}}$):
+  1. $\Delta \ge \text{Cap}$: $\text{Base} = P_{\max} \times (1 + 0.0025 \times (\Delta - \text{Cap}))$ *(official `MAX_POWER_GRAD_ATTACK = 25`; optional `clampAtCap: true` conservative mode clamps at $P_{\max}$).*
+  2. $0 \le \Delta < \text{Cap}$: $\text{Base} = P_{\min} + (P_{\max} - P_{\min}) \times \frac{\Delta}{\text{Cap}}$
+  3. $\Delta < 0$: Linear drop across full $\text{Cap}$ down to `1` damage per hit (matching `hbr/mechanics.py`):
+     $$\text{Base} = \max\!\left(1,\; P_{\min} \times \left(1 + \frac{\Delta}{\text{Cap}}\right)\right)$$
+- **1B Single-Skill Damage Decay (`battle_config.json`)**: Above `1,000,000,000`, credited single-skill damage compresses via $\lfloor 2{,}000{,}000{,}000 - 2{,}013{,}752{,}707 \cdot e^{-7 \times 10^{-10} \cdot \text{Total}} \rfloor$.
+- **Strict `1.0×` Rule**: Always validate DP Breaks and HP Kills strictly at `1.0×` formula output. Never apply ad-hoc global multipliers (like `×2.75`) to justify an otherwise failing break or kill. If a Debuffer's weighted `(INT+LCK)/2` is below `Enemy Border - StatDown`, use the skill's **minimum floor** potency (e.g., `42%` Fragile, `30%` DEF Down, `45%` Elem DEF Down).
 
 ### 1.2b Calibrated Account Stat Estimation Model (`hbr.quest` + 4 User Anchors)
 When exact stats are not yet recorded in `roster.json`, estimate maxed-account stats from each character's `maxLB` across owned styles, the specific style's `LB`, initial SS1 LB4 (`+10%`), and `hbr.quest` `STATUS GROWTH` template:
@@ -46,7 +46,7 @@ $$\text{Final Damage} = \text{Base} \times \text{B}_{\text{atk}} \times \text{B}
 | Bucket | Composition | Stacking Rule | Ver. 5.11.0+ Notes |
 |---|---|---|---|
 | **$\text{B}_{\text{atk}}$: Attack Buff Bucket (Unified)** | `1 + Skill ATK Up + Elem Skill ATK Up + Field/Zone + Mind's Eye + 山脇様のしもべ (+40%) + Charge (+20%~30%, 1 stack) + Transcendence (+300%) + Morale/Passives` | **ALL Additive** | Ver. 5.11.0 compressed Field, Mind's Eye (including `山脇様のしもべ`, same Mind's Eye family!), Skill ATK Up, and Elem Skill ATK Up into one additive attack bucket. Skill ATK & Elem ATK cap at 2 stacks (1 if `non-stacking 2×`); only 1 Field/Zone active. **`+20%` Buff-Effect Up** (Transcendence / High Boost / Orb) multiplies **only** `Skill ATK Up` and `Elem Skill ATK Up` — **NOT** Field, Mind's Eye, Servant, or Crit DMG. |
-| **$\text{B}_{\text{deb}}$: Defense Debuff Bucket (Unified)** | `1 + DEF Down (turn) + Elem DEF Down (turn) + Permanent DEF/Elem DEF Down (separate species) + DP DEF Down + Fragile (turn & permanent separate species)` | **ALL Additive** | Ver. 5.11.0 compressed DEF Down, Elem DEF Down, and Fragile into one additive defense-debuff bucket. **Permanent debuffs** (e.g., Megumi perm `-29%` Thunder DEF Down, perm `+30%` Fragile) are a **separate species** and are **NOT** overwritten by 2× turn-based debuffs (e.g., 2× Aina). **`+20%` Debuff-Effect Up / `侵食` (+25%)** multiplies **only** DEF Down & Elem DEF Down — **NOT** Fragile. |
+| **$\text{B}_{\text{deb}}$: Defense Debuff Bucket (Unified)** | `1 + DEF Down (turn) + Elem DEF Down (turn) + Permanent DEF/Elem DEF Down (separate species) + DP DEF Down + Fragile (turn & permanent separate species)` | **ALL Additive** | Ver. 5.11.0 compressed DEF Down, Elem DEF Down, and Fragile into one additive defense-debuff bucket. **Permanent debuffs** are a **separate species** and are **NOT** overwritten by 2× turn-based debuffs. **Official Ver. 6.14.0 (`hbr/ex_damage.py`)**: `debuffEffectUp` (`MAX_DEBUFF_UP = 20%` / Resonance / Erosion) multiplies **both** DEF/Elem DEF Down and Fragile (jewel adds `1 + 0.02×J`). |
 | **Crit** | `1.50 + Crit DMG Up + Elem Crit DMG Up` | **Independent Multiplicative** | Normal Crit DMG (2-stack cap) and Elem Crit DMG (2-stack cap) add inside the Crit bucket; Border `-50`. Base Crit Rate without buffs is near 0% (`LCK` does not give universal crit rate). Transcendence's `+100%` Crit DMG is `non-stacking 2×` (`単独発動`) and does **not** stack with Monaka's `+150%` `non-stacking 2×` (highest 2-stack wins). |
 | **Funnel (`連撃`)** | `1 + Hits × PerHit` | **Independent Multiplicative** | Ver. 5.11.0 nerfed per-hit potency by ~40% (Small `6%`, Med `12%`, Large `25%`, XL `50%`, max 2 stacks), but **kept Funnel as an independent multiplicative bucket** — also generates extra hits for OD gauge & DR! |
 | **Weakness & Resist Down** | `(1 + PhysWeak) × (1 + BaseElemWeak + ElemResistDown)` | **Independent Multiplicative** | Physical affinity and Elemental affinity **multiply** (`1.5 × 2.0 = 3.0×`, `1.5 × 1.5 = 2.25×`). Base Elemental weakness and Elem Resist Down **add** (e.g., `-150%` weak + `-45%` Elem Resist Down = `2.95×`). Resistance cancellation resets positive resist to `0%` before applying resist down (except Absorb). *(Note: `山脇様のしもべ +40%` belongs in **Mind's Eye → $\text{B}_{\text{atk}}$**, NOT Weakness!)* |
@@ -80,7 +80,7 @@ In the pre-battle squad Tactics Slot, **Elemental Transcendence Gauge (`超越�
 - **Charging**: Battle-start `+15%` per matching-element style (`5` = `75%`, `6` = `90%`); `+4%` per action by a matching-element style.
 - **100% Activation Effects (automatic, PERMANENT)**:
   1. **OD Gauge `+100%`** (instant)
-  2. **Burst State**: Guaranteed Critical Hit, Crit DMG `+100%` (non-stacking), Max DR `+300%` (does not stack cap with Super Down)
+  2. **Burst State**: Guaranteed Critical Hit, Crit DMG `+100%` (non-stacking), Max DR **`+300%`** (e.g., EX base `600% + 300% = 900%`; does not stack cap with Super Down)
   3. **Attack Power `+300%`** (additive in `B_atk`)
   4. **Destruction Rate gain `+10%`**
   5. **Attack Up skill effects `+20%`** & **Debuff skill effects `+20%`** (only Skill/Elem ATK Up and DEF/Elem DEF Down)
