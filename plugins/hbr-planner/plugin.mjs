@@ -17,6 +17,7 @@ import {
   mapRosterToMaster,
   syncBattlesFromMaster,
 } from './mapper.mjs';
+import { formatEnemyPattern } from '../../lib/master-sync.mjs';
 
 export const manifest = {
   id: 'hbr-planner',
@@ -144,6 +145,18 @@ export async function getPromptHints(ctx) {
   }
   if (data.accountExists) {
     lines.push(`  - 当前导出账号文件：\`${data.accountPath}\``);
+    let eqRows = 0;
+    try {
+      const acc = JSON.parse(fs.readFileSync(data.accountPath, 'utf8'));
+      for (const arr of Object.values(acc.equipment || {})) {
+        if (Array.isArray(arr)) eqRows += arr.length;
+      }
+    } catch { /* ignore */ }
+    if (eqRows === 0) {
+      lines.push('  - ⚠️ **当前导出账号尚未录入饰品/宝玉库存（`equipment_rows=0`）**：请使用 AI 排轴 + `calc-damage.mjs`（严格 `1.0×`）+ `hbr check`（SP/OD/技能硬账本）+ `hbr score`（官方分数线）闭环，**勿直接调用 `solve-ex`**（`solve-ex` 需先用 `hbr workbench` 补录饰品、宝玉与低稀有度继承卡）。');
+    } else {
+      lines.push(`  - 已录入装备记录：\`${eqRows}\` 条（支持 \`check\` / \`score\`，若满足支持战术也可尝试 \`solve-ex\`）。`);
+    }
   }
   return lines;
 }
@@ -440,7 +453,30 @@ export async function handleRoute(method, subpath, ctx) {
 
       const res = await runHbrCli({ pythonPath: py.path, repoPath: repo.path, args });
       if (!res.ok) return { status: 400, payload: { error: res.stderr || res.stdout || 'lookup 失败' } };
-      return { status: 200, payload: { ok: true, result: res.json || res.stdout } };
+      let payloadResult = res.json || res.stdout;
+      if (kind === 'detail' && q.type === 'enemy' && payloadResult && typeof payloadResult === 'object') {
+        const enemyPath = path.join(data.path, `${String(q.id)}.json`);
+        if (fs.existsSync(enemyPath)) {
+          try {
+            const rawEnemy = readJsonFile(enemyPath);
+            const zhPath = path.join(data.path, 'zhTW.json');
+            const zhTw = fs.existsSync(zhPath) ? readJsonFile(zhPath) : {};
+            payloadResult = {
+              ...payloadResult,
+              patternSummary: formatEnemyPattern(rawEnemy, zhTw),
+              pattern: rawEnemy.pattern || null,
+              skillsSummary: (rawEnemy.skills || []).map((sk) => ({
+                id: sk.id,
+                label: sk.label,
+                name: zhTw?.enemy_skill?.name?.[sk.label] || sk.name || sk.label,
+                target: sk.target_type,
+                parts: (sk.parts || []).map((p) => p.skill_type),
+              })),
+            };
+          } catch { /* keep base result */ }
+        }
+      }
+      return { status: 200, payload: { ok: true, result: payloadResult } };
     }
 
     return { status: 404, payload: { error: `Unknown hbr-planner route: ${method} ${subpath}` } };

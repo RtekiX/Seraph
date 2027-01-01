@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { formatEnemyPattern } from '../../lib/master-sync.mjs';
 
 // Common Traditional / Japanese Kanji -> Simplified Chinese normalization pairs used in HBR names
 const CHAR_MAP = new Map(Object.entries({
@@ -679,12 +680,12 @@ export function syncBattlesFromMaster(battlesJson, dataDir, { eventNumber, atIso
       name: eObj?.name || nStat?.name || xStat?.name || label,
       label,
       normalStats: nStat
-        ? `DP ${fmtNum(nStat.dp)} / HP ${fmtNum(nStat.hp)} / Border ${nStat.border ?? '-'}`
+        ? { dp: nStat.dp, hp: nStat.hp, border: nStat.border ?? null, maxDr: nStat.drCap != null ? `${nStat.drCap}%` : '-' }
         : null,
       exStats: xStat
-        ? `DP ${fmtNum(xStat.dp)} / HP ${fmtNum(xStat.hp)} / Border ${xStat.border ?? '-'}`
+        ? { dp: xStat.dp, hp: xStat.hp, border: xStat.border ?? null, maxDr: xStat.drCap != null ? `${xStat.drCap}%` : '-' }
         : null,
-      pattern: null,
+      pattern: formatEnemyPattern(eObj, zhTw),
     });
   }
 

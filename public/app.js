@@ -615,15 +615,21 @@ function renderBattles() {
         metaParts.push(`<span class="weak-dot-item">${escapeHtml(w)}</span>`);
       }
     });
+    const fmtEnemyStat = (prefix, st) => {
+      if (!st) return '';
+      if (typeof st === 'string') return `${prefix} ${st}`;
+      return `${prefix} DP ${st.dp?.toLocaleString?.() ?? st.dp} / HP ${st.hp?.toLocaleString?.() ?? st.hp} / B${st.border}${st.maxDr ? ` / DR上限${st.maxDr}` : ''}`;
+    };
     const enemiesHtml = (c.enemies || []).map((en) => {
-      const statStr = [];
-      if (en.normalStats) statStr.push(`普通 DP ${en.normalStats.dp?.toLocaleString?.() ?? en.normalStats.dp} / HP ${en.normalStats.hp?.toLocaleString?.() ?? en.normalStats.hp} / B${en.normalStats.border}`);
-      if (en.exStats) statStr.push(`EX DP ${en.exStats.dp?.toLocaleString?.() ?? en.exStats.dp} / HP ${en.exStats.hp?.toLocaleString?.() ?? en.exStats.hp} / B${en.exStats.border}`);
+      const statStr = [
+        fmtEnemyStat('普通', en.normalStats),
+        fmtEnemyStat('EX', en.exStats),
+      ].filter(Boolean);
       return `
         <div class="enemy-box">
           <strong>${escapeHtml(en.name)}</strong><br/>
           ${statStr.length ? `<div>${escapeHtml(statStr.join(' ｜ '))}</div>` : ''}
-          ${en.pattern ? `<div>${escapeHtml(en.pattern)}</div>` : ''}
+          ${en.pattern ? `<div style="white-space:pre-line;margin-top:4px">${escapeHtml(en.pattern)}</div>` : ''}
         </div>
       `;
     }).join('');

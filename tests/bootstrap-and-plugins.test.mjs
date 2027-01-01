@@ -180,7 +180,15 @@ test('syncBattlesFromMaster updates score_attack while leaving anachronies_ex an
       battle: { b: ['enemy_test'], dl: [70000000], hl: [1400000000], rbl: [800], bn: [{ n: 'TestEnemy', d: [5, 600], r: [['Dark', -150]] }] },
     },
   }]));
-  fs.writeFileSync(path.join(tmp, 'enemy_test.json'), JSON.stringify({ label: 'enemy_test', name: 'TestEnemy' }));
+  fs.writeFileSync(path.join(tmp, 'enemy_test.json'), JSON.stringify({
+    label: 'enemy_test',
+    name: 'TestEnemy',
+    skills: [
+      { id: 1, label: 'atk1', name: 'Power Slash', target_type: 'Single', parts: [{ skill_type: 'AttackSkill' }] },
+      { id: 2, label: 'buff1', name: 'Power Noise', target_type: 'Self', parts: [{ skill_type: 'AttackUp' }] },
+    ],
+    pattern: { dp: { p: [{ order: 1, skill_list: [2, 1] }] } },
+  }));
 
   const battles = {
     schemaVersion: 1,
@@ -195,6 +203,13 @@ test('syncBattlesFromMaster updates score_attack while leaving anachronies_ex an
   const out = syncBattlesFromMaster(battles, tmp, { eventNumber: 999, atIso: '2027-01-01T14:00:00+09:00' });
   assert.equal(out.battles.modes.score_attack.current.id, 'sa_999');
   assert.equal(out.battles.modes.score_attack.current.difficulties.length, 2);
+  assert.deepEqual(out.battles.modes.score_attack.current.enemies[0].normalStats, {
+    dp: 20000000,
+    hp: 200000000,
+    border: 800,
+    maxDr: '300%',
+  });
+  assert.match(out.battles.modes.score_attack.current.enemies[0].pattern, /T1 Power Noise/);
   assert.equal(out.battles.modes.anachronies_ex.current.id, 'keep_me');
   assert.equal(out.battles.modes.encounter.current.id, 'keep_me_2');
 
@@ -271,7 +286,12 @@ test('syncBattleModeFromMaster parses all 4 modes offline from injected loader',
       base_param: { dp: 100, hp: 1000, param_border: 900, d_rate: 10, max_d_rate: 999 },
       resistances: { element: { dark: -500 } },
     },
-    'https://master.hbr.quest/v1/enemies/e1.json': { label: 'e1', name: 'Boss1' },
+    'https://master.hbr.quest/v1/enemies/e1.json': {
+      label: 'e1',
+      name: 'Boss1',
+      skills: [{ id: 10, label: 'ray', name: 'Extinction Ray', target_type: 'All', parts: [{ skill_type: 'AttackSkill' }] }],
+      pattern: { dp: { p: [{ order: 1, skill_list: [10] }] } },
+    },
     'https://master.hbr.quest/v1/wave_battle.json': [{
       label: 'WaveBattle0009', name: 'Wave#9', in_date: '2026-12-01T00:00:00Z', out_date: '2027-02-01T00:00:00Z',
       highscore: [{ score: 135000 }], totalscore: [{ score: 300000 }], elements: ['Ice', 'Light'], rules: [],
@@ -295,6 +315,10 @@ test('syncBattleModeFromMaster parses all 4 modes offline from injected loader',
     const out = await syncBattleModeFromMaster(base, mode, { fetchImpl: mockFetch, atIso: '2027-01-01T12:00:00Z' });
     assert.ok(out.mode.current.id);
     assert.equal(out.mode.current.source, 'master-api');
+    if (mode === 'score_attack') {
+      assert.equal(typeof out.mode.current.enemies[0].exStats.dp, 'number');
+      assert.match(out.mode.current.enemies[0].pattern, /Extinction Ray/);
+    }
   }
 });
 
