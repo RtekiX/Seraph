@@ -106,6 +106,77 @@ export async function installHbrPlanner({
   };
 }
 
+/**
+ * Safely fast-forwards an external git-tracked hbr-planner checkout (`git pull --ff-only`).
+ * Never touches gitignored `local/` files, refuses dirty working trees, and degrades gracefully when offline.
+ */
+export async function updateHbrPlanner({ repoPath, timeoutMs = 20000 } = {}) {
+  const resolved = path.resolve(repoPath);
+  if (!fs.existsSync(path.join(resolved, '.git'))) {
+    return {
+      ok: true,
+      updated: false,
+      skipped: true,
+      reason: '外部 hbr-planner 目录不是 Git 仓库（缺少 .git），跳过自动拉取。',
+      repoPath: resolved,
+    };
+  }
+  const gitOpts = {
+    cwd: resolved,
+    timeout: timeoutMs,
+    windowsHide: true,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  };
+  try {
+    const { stdout: statusOut } = await execFileAsync('git', ['status', '--porcelain'], gitOpts);
+    if (String(statusOut || '').trim()) {
+      return {
+        ok: true,
+        updated: false,
+        skipped: true,
+        reason: '外部 hbr-planner 工作区存在未提交改动，已跳过自动 pull 以保护本地修改。',
+        repoPath: resolved,
+      };
+    }
+    const { stdout: beforeRaw } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], gitOpts);
+    const beforeSha = String(beforeRaw || '').trim();
+    const { stdout: branchRaw } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], gitOpts);
+    const branch = String(branchRaw || '').trim();
+
+    const { stdout: pullOut, stderr: pullErr } = await execFileAsync('git', ['pull', '--ff-only'], gitOpts);
+    const { stdout: afterRaw } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], gitOpts);
+    const afterSha = String(afterRaw || '').trim();
+    const updated = Boolean(beforeSha && afterSha && beforeSha !== afterSha);
+    let commits = [];
+    if (updated) {
+      try {
+        const { stdout: logOut } = await execFileAsync('git', ['log', `${beforeSha}..${afterSha}`, '--oneline'], gitOpts);
+        commits = String(logOut || '').trim().split(/\r?\n/).filter(Boolean);
+      } catch { /* ignore */ }
+    }
+    return {
+      ok: true,
+      updated,
+      skipped: false,
+      branch,
+      beforeSha,
+      afterSha,
+      commits,
+      output: String(pullOut || pullErr || '').trim(),
+      repoPath: resolved,
+    };
+  } catch (err) {
+    return {
+      ok: true,
+      updated: false,
+      skipped: true,
+      offlineOrError: true,
+      reason: `拉取最新分支失败（已保留当前本地版本继续使用）：${String(err.stderr || err.message || err).trim()}`,
+      repoPath: resolved,
+    };
+  }
+}
+
 function isWindowsAppsStub(binPath) {
   if (!binPath) return false;
   if (/\\WindowsApps\\python(?:3)?\.exe$/i.test(binPath)) {
@@ -264,6 +335,7 @@ export async function runHbrCli({ pythonPath, repoPath, args, timeoutMs = 120000
         ...process.env,
         PYTHONUTF8: '1',
         PYTHONIOENCODING: 'utf-8',
+        PYTHONPATH: process.env.PYTHONPATH ? `${repoPath}${path.delimiter}${process.env.PYTHONPATH}` : repoPath,
       },
     });
     let json = null;
@@ -289,6 +361,72 @@ export async function runHbrCli({ pythonPath, repoPath, args, timeoutMs = 120000
   }
 }
 
+export function runHbrPythonFile({ pythonPath, repoPath, scriptPath, stdinJson = null, timeoutMs = 60000 }) {
+  return new Promise((resolve) => {
+    const child = spawn(pythonPath, [scriptPath], {
+      cwd: repoPath,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        PYTHONUTF8: '1',
+        PYTHONIOENCODING: 'utf-8',
+        PYTHONPATH: process.env.PYTHONPATH ? `${repoPath}${path.delimiter}${process.env.PYTHONPATH}` : repoPath,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const outChunks = [];
+    const errChunks = [];
+    let settled = false;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* ignore */ }
+      finish({
+        ok: false,
+        code: 124,
+        stdout: Buffer.concat(outChunks).toString('utf8').trim(),
+        stderr: `Python script timed out after ${timeoutMs}ms`,
+        json: null,
+      });
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk) => outChunks.push(chunk));
+    child.stderr.on('data', (chunk) => errChunks.push(chunk));
+    child.on('error', (err) => {
+      finish({ ok: false, code: 2, stdout: '', stderr: err.message, json: null });
+    });
+    child.on('close', (code) => {
+      const stdout = Buffer.concat(outChunks).toString('utf8').trim();
+      const stderr = Buffer.concat(errChunks).toString('utf8').trim();
+      let json = null;
+      if (stdout.startsWith('{') || stdout.startsWith('[')) {
+        try { json = JSON.parse(stdout); } catch { /* keep raw stdout */ }
+      }
+      finish({
+        ok: code === 0,
+        code: typeof code === 'number' ? code : 2,
+        stdout,
+        stderr,
+        json,
+      });
+    });
+
+    child.stdin.on('error', () => { /* ignore EPIPE */ });
+    if (stdinJson !== null && stdinJson !== undefined) {
+      child.stdin.end(JSON.stringify(stdinJson), 'utf8');
+    } else {
+      child.stdin.end();
+    }
+  });
+}
+
 /**
  * Runs a small JSON-in/JSON-out Python bridge snippet against the external hbr-planner repo.
  * Avoids shell interpolation and Windows command-line quoting issues by piping JSON over stdin.
@@ -302,6 +440,7 @@ export function runHbrPython({ pythonPath, repoPath, code, stdinJson = null, tim
         ...process.env,
         PYTHONUTF8: '1',
         PYTHONIOENCODING: 'utf-8',
+        PYTHONPATH: process.env.PYTHONPATH ? `${repoPath}${path.delimiter}${process.env.PYTHONPATH}` : repoPath,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });

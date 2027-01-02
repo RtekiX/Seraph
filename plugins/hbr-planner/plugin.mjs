@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   installHbrPlanner,
   listLocalDataDirs,
@@ -12,7 +13,13 @@ import {
   resolveRepoPath,
   runHbrCli,
   runHbrPython,
+  runHbrPythonFile,
+  updateHbrPlanner,
 } from './hbr-runner.mjs';
+
+const __pluginDir = path.dirname(fileURLToPath(import.meta.url));
+const WARMUP_BRIDGE_SCRIPT = path.join(__pluginDir, 'bridges', 'warmup.py');
+const SCOUT_BRIDGE_SCRIPT = path.join(__pluginDir, 'bridges', 'scout.py');
 import {
   exportToHbrAccount,
   mapRosterToMaster,
@@ -42,6 +49,10 @@ export const manifest = {
     'teams-search',
     'workbench',
     'ex-solver',
+    'repo-update',
+    'cold-start-warmup',
+    'roster-scout',
+    'plan-audit',
   ],
   defaultConfig: {
     enabled: false,
@@ -70,6 +81,13 @@ function writeJsonFileAtomic(p, data) {
   const tmp = `${p}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
   fs.renameSync(tmp, p);
+}
+
+function resolveWarmupPaths(repoPath) {
+  return {
+    jsonPath: path.resolve(repoPath, 'local', 'seraph-warmup.json'),
+    mdPath: path.resolve(repoPath, 'local', 'seraph-warmup-brief.md'),
+  };
 }
 
 function resolveAccountPath(repoPath, config) {
@@ -332,6 +350,109 @@ except Exception as exc:
     sys.exit(2)
 `;
 
+const PY_AUDIT_BRIDGE = `
+import json, sys
+from pathlib import Path
+from hbr.catalog import Catalog, indexed
+from hbr.files import load
+from hbr.loadout import checked_loadout, slots
+from hbr.panel import estimate, support, equipment_from_catalog, add
+from hbr.replay import replay
+
+req = json.load(sys.stdin)
+cat = Catalog(Path(req["data_dir"]))
+acc = load(Path(req["account_path"]))
+plan = req["plan"] if req.get("plan") is not None else load(Path(req["plan_path"]))
+zh_path = Path(req["data_dir"]) / "zhTW.json"
+zh = load(zh_path) if zh_path.exists() else {}
+
+def zh_char(cl):
+    c = zh.get("character", {})
+    return (c.get("lastname", {}).get(cl, "") + c.get("firstname", {}).get(cl, "")).strip() or cl
+
+def zh_style(st):
+    return zh.get("card", {}).get("name", {}).get(st["label"], st.get("name", st["label"]))
+
+loadout_errors = []
+try:
+    checked_loadout(plan, acc, cat)
+except Exception as exc:
+    loadout_errors.append(str(exc))
+
+replay_errors = []
+replay_warnings = []
+rows = []
+final_od = None
+final_sync = None
+try:
+    res = replay(plan, acc, cat, last_actor=req.get("last_actor") or None)
+    replay_errors = list(res.get("errors") or [])
+    replay_warnings = list(res.get("warnings") or [])
+    rows = list(res.get("history") or res.get("rows") or [])
+    if rows:
+        last_r = rows[-1]
+        final_od = last_r.get("od_end", last_r.get("od_after", last_r.get("od")))
+        final_sync = last_r.get("sync")
+except Exception as exc:
+    replay_errors.append(str(exc))
+
+# Compute 6-member equipped + support panels (supports both dict plan["members"] and list plan["party"])
+chars = indexed(cat.read("characters"))
+raw_members = plan.get("members") or plan.get("party") or []
+member_pairs = (
+    [(k, v) for k, v in raw_members.items() if isinstance(v, dict)]
+    if isinstance(raw_members, dict)
+    else [(m.get("key") or m.get("style"), m) for m in raw_members if isinstance(m, dict)]
+)
+party_panels = []
+for mkey, m in member_pairs:
+    sid = m.get("style")
+    card = cat.styles.get(sid)
+    if not card:
+        continue
+    all_nodes = bool(req.get("all_nodes", True))
+    naked = estimate(sid, acc, cat.styles, chars, all_nodes=all_nodes)["panel"]
+    total = dict(naked)
+    sub_id = m.get("support")
+    if sub_id and sub_id in cat.styles:
+        sub_naked = estimate(sub_id, acc, cat.styles, chars, all_nodes=all_nodes)["panel"]
+        total = add(total, support(sid, sub_id, sub_naked, styles=cat.styles)["panel"])
+    equip_spec = m.get("equipment") if m.get("equipment") is not None else m.get("items")
+    if equip_spec is not None:
+        try:
+            total = add(total, equipment_from_catalog(sid, equip_spec, styles=cat.styles, catalog=cat.gear())["panel"])
+        except Exception:
+            pass
+    srec = acc.get("styles", {}).get(sid, {})
+    party_panels.append({
+        "key": mkey or sid,
+        "style": sid,
+        "char": zh_char(card["chara_label"]),
+        "style_name": zh_style(card),
+        "role": card.get("role"),
+        "lb": srec.get("breakthrough", srec.get("lb", 0)),
+        "blossomed": bool(srec.get("blossomed")),
+        "slots_max": slots(acc, card),
+        "panel": total,
+    })
+
+first_error = loadout_errors[0] if loadout_errors else (replay_errors[0] if replay_errors else None)
+out = {
+    "ok": not loadout_errors and not replay_errors,
+    "loadout_ok": not loadout_errors,
+    "replay_ok": not replay_errors,
+    "first_error": first_error,
+    "loadout_errors": loadout_errors,
+    "replay_errors": replay_errors,
+    "warnings": replay_warnings,
+    "row_count": len(rows),
+    "final_od": final_od,
+    "final_sync": final_sync,
+    "party_panels": party_panels,
+}
+sys.stdout.write(json.dumps(out, ensure_ascii=False))
+`;
+
 export async function checkHealth(ctx) {
   const checks = [];
   const py = await resolvePythonBinary(ctx.config.pythonPath);
@@ -421,7 +542,11 @@ export async function getPromptHints(ctx) {
       const acc = JSON.parse(fs.readFileSync(data.accountPath, 'utf8'));
       gaps = summarizeAccountGaps(acc);
     } catch { /* ignore */ }
-    lines.push(`  - **直调计算命令（优先直接调用，不重复手算）**：\`panel\`、\`mechanics\`（\`skill_power\`/\`buff\`/\`incoming\`/\`hit_points\`/\`decay\`/\`effective_cost\`）、\`loadout-check\`、\`check-plan\`、\`score\`、\`compare\`、\`teams\`、\`workbench\`、\`solve-ex\`、\`verify-ex\`。`);
+    lines.push(`  - **排轴起手顺序（每次启动先同步上游再预热与侦察）**：\`update\`（\`git pull --ff-only\` 拉取外部 \`hbr-planner\` 最新主分支，离线自动跳过）→ \`warmup\`（100% 无损全机制索引 + 引擎签名简报）→ \`scout\`（约 0.3–0.7 秒零白名单 Boss 侦察）→ \`audit\`（一键配装+账本+6人面板联合审计）；另支持 \`panel\`、\`mechanics\`、\`loadout-check\`、\`check-plan\`、\`score\`、\`compare\`、\`teams\`、\`workbench\`、\`solve-ex\`、\`verify-ex\`。`);
+    const wp = resolveWarmupPaths(data.repoPath);
+    if (fs.existsSync(wp.mdPath)) {
+      lines.push(`  - 冷启动预热简报已就绪：\`${wp.mdPath}\`（完整机器索引：\`${wp.jsonPath}\`）`);
+    }
     lines.push(`  - 账号精细补录进度：装备 \`${gaps.equipmentRows}\` 条 | 转生 \`${gaps.charsWithReincarnation}\` 人 | 称号 \`${gaps.charsWithTitleRank}\` 人 | 开花 \`${gaps.blossomedStyles}\` | 潜能 \`${gaps.latentStyles}\` | 宝玉习得 \`${gaps.orbActivations}\`。`);
     if (gaps.equipmentRows === 0) {
       lines.push('  - ⚠️ **当前导出账号尚未录入饰品/宝玉库存（`equipment_rows=0`）**：请使用 AI 排轴 + `mechanics`/`calc-damage.mjs`（严格 `1.0×`）+ `hbr check`（SP/OD/技能硬账本）+ `hbr score`（官方分数线）闭环，**勿直接调用 `solve-ex`**（可先运行 `node plugins/hbr-planner/cli.mjs workbench --overwrite` 生成工作台补录）。');
@@ -578,6 +703,25 @@ export async function handleRoute(method, subpath, ctx) {
           payload: { error: `已写入 ${targetPath}，但 hbr check-account 未通过：${checkRes.stderr || checkRes.stdout}`, summary },
         };
       }
+      // Best-effort auto-refresh of cold-start warmup cache when account changes
+      let warmupSummary = null;
+      try {
+        const wp = resolveWarmupPaths(repo.path);
+        const wRes = await runHbrPythonFile({
+          pythonPath: py.path,
+          repoPath: repo.path,
+          scriptPath: WARMUP_BRIDGE_SCRIPT,
+          stdinJson: {
+            data_dir: data.path,
+            account_path: targetPath,
+            out_json: wp.jsonPath,
+            out_md: wp.mdPath,
+            force: false,
+          },
+          timeoutMs: 60000,
+        });
+        if (wRes.ok) warmupSummary = wRes.json;
+      } catch { /* non-blocking */ }
       return {
         status: 200,
         payload: {
@@ -585,6 +729,7 @@ export async function handleRoute(method, subpath, ctx) {
           accountPath: targetPath,
           summary,
           checkAccount: checkRes.json || checkRes.stdout,
+          warmup: warmupSummary,
         },
       };
     }
@@ -932,6 +1077,140 @@ export async function handleRoute(method, subpath, ctx) {
           guide: '用浏览器打开 outPath 补录转生、称号、开花、潜能、宝玉习得、低星 S/A 继承卡与装备库存，然后导出覆盖回 accountPath；后续 export-account 会增量保留全部补录字段。',
         },
       };
+    }
+
+    if (method === 'POST' && subpath === '/update') {
+      const { py, repo, data } = await requireReady(ctx, { requireData: false });
+      const b = ctx.body || {};
+      const pullRes = await updateHbrPlanner({
+        repoPath: repo.path,
+        timeoutMs: b.timeoutMs ? Number(b.timeoutMs) : 20000,
+      });
+      // If upstream code updated and data/account are ready, refresh warmup cache so API signatures stay synced
+      let warmupSummary = null;
+      if (pullRes.updated && data.ready) {
+        const accountPath = resolveAccountPath(repo.path, ctx.config);
+        if (fs.existsSync(accountPath)) {
+          try {
+            const wp = resolveWarmupPaths(repo.path);
+            const wRes = await runHbrPythonFile({
+              pythonPath: py.path,
+              repoPath: repo.path,
+              scriptPath: WARMUP_BRIDGE_SCRIPT,
+              stdinJson: {
+                data_dir: data.path,
+                account_path: accountPath,
+                out_json: wp.jsonPath,
+                out_md: wp.mdPath,
+                force: true,
+              },
+              timeoutMs: 60000,
+            });
+            if (wRes.ok) warmupSummary = wRes.json;
+          } catch { /* non-blocking */ }
+        }
+      }
+      return { status: 200, payload: { ok: true, result: { ...pullRes, warmup: warmupSummary } } };
+    }
+
+    if (method === 'POST' && subpath === '/warmup') {
+      const { py, repo, data } = await requireReady(ctx, { requireData: true });
+      const b = ctx.body || {};
+      const accountPath = b.accountPath
+        ? (path.isAbsolute(b.accountPath) ? b.accountPath : path.resolve(repo.path, b.accountPath))
+        : resolveAccountPath(repo.path, ctx.config);
+      if (!fs.existsSync(accountPath)) {
+        return { status: 400, payload: { error: `账号文件不存在：${accountPath}，请先执行 export-account` } };
+      }
+      const wp = resolveWarmupPaths(repo.path);
+      const res = await runHbrPythonFile({
+        pythonPath: py.path,
+        repoPath: repo.path,
+        scriptPath: WARMUP_BRIDGE_SCRIPT,
+        stdinJson: {
+          data_dir: data.path,
+          account_path: accountPath,
+          out_json: b.outJson || wp.jsonPath,
+          out_md: b.outMd || wp.mdPath,
+          force: Boolean(b.force),
+        },
+        timeoutMs: 60000,
+      });
+      if (!res.ok) {
+        return { status: 422, payload: { ok: false, error: res.stderr || res.stdout || 'warmup 预热失败' } };
+      }
+      return { status: 200, payload: { ok: true, result: res.json || res.stdout } };
+    }
+
+    if (method === 'POST' && subpath === '/scout') {
+      const { py, repo, data } = await requireReady(ctx, { requireData: true });
+      const b = ctx.body || {};
+      const accountPath = b.accountPath
+        ? (path.isAbsolute(b.accountPath) ? b.accountPath : path.resolve(repo.path, b.accountPath))
+        : resolveAccountPath(repo.path, ctx.config);
+      if (!fs.existsSync(accountPath)) {
+        return { status: 400, payload: { error: `账号文件不存在：${accountPath}，请先执行 export-account` } };
+      }
+      const wp = resolveWarmupPaths(repo.path);
+      const res = await runHbrPythonFile({
+        pythonPath: py.path,
+        repoPath: repo.path,
+        scriptPath: SCOUT_BRIDGE_SCRIPT,
+        stdinJson: {
+          data_dir: data.path,
+          account_path: accountPath,
+          warmup_json: wp.jsonPath,
+          warmup_md: wp.mdPath,
+          refresh_warmup: Boolean(b.refreshWarmup),
+          event: b.event ? Number(b.event) : Number(ctx.config.defaultEvent || 108),
+          mode: b.mode === 'ex' ? 'ex' : 'normal',
+          at: b.at || new Date().toISOString(),
+          rule: b.rule || (b.mode === 'ex' ? 'D' : 'none'),
+          difficulty: b.difficulty ? Number(b.difficulty) : 40,
+          target: b.target ? Number(b.target) : null,
+          targets: Array.isArray(b.targets) ? b.targets.map(Number) : null,
+          turn_min: b.turnMin ? Number(b.turnMin) : null,
+          turn_max: b.turnMax ? Number(b.turnMax) : null,
+        },
+        timeoutMs: 60000,
+      });
+      if (!res.ok) {
+        return { status: 422, payload: { ok: false, error: res.stderr || res.stdout || 'scout 侦察失败' } };
+      }
+      return { status: 200, payload: { ok: true, result: res.json || res.stdout } };
+    }
+
+    if (method === 'POST' && subpath === '/audit') {
+      const { py, repo, data } = await requireReady(ctx, { requireData: true });
+      const b = ctx.body || {};
+      const accountPath = b.accountPath
+        ? (path.isAbsolute(b.accountPath) ? b.accountPath : path.resolve(repo.path, b.accountPath))
+        : resolveAccountPath(repo.path, ctx.config);
+      if (!fs.existsSync(accountPath)) {
+        return { status: 400, payload: { error: `账号文件不存在：${accountPath}，请先执行 export-account` } };
+      }
+      if (!b.plan && !b.planPath) {
+        return { status: 400, payload: { error: 'audit 需要提供 plan 或 planPath' } };
+      }
+      const res = await runHbrPython({
+        pythonPath: py.path,
+        repoPath: repo.path,
+        code: PY_AUDIT_BRIDGE,
+        stdinJson: {
+          data_dir: data.path,
+          account_path: accountPath,
+          plan: b.plan ?? null,
+          plan_path: b.planPath || null,
+          all_nodes: b.allNodes !== false,
+          last_actor: b.lastActor || null,
+        },
+        timeoutMs: 60000,
+      });
+      if (!res.ok) {
+        return { status: 422, payload: { ok: false, error: res.stderr || res.stdout || 'audit 执行失败' } };
+      }
+      const payload = res.json || res.stdout;
+      return { status: payload?.ok === false ? 422 : 200, payload: { ok: Boolean(payload?.ok), result: payload } };
     }
 
     if (method === 'POST' && (subpath === '/solve-ex' || subpath === '/verify-ex')) {

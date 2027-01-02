@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { recalculateRosterStats } from './scripts/roster-estimator.mjs';
 import { PluginManager } from './lib/plugin-manager.mjs';
 import { syncBattleModeFromMaster } from './lib/master-sync.mjs';
+import { buildZhTwDictionary } from './lib/zh-tw-dict.mjs';
+import { normalizeRotationsData } from './lib/rotation-normalizer.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,6 +57,25 @@ const pluginManager = new PluginManager({
   rootDir: __dirname,
   host: { DATA_DIR, FILES, readJson, writeJsonAtomic },
 });
+
+let cachedDictKey = '';
+let cachedDict = null;
+
+async function getZhTwDictionary(roster) {
+  let masterDir = '';
+  try {
+    const hbrInfo = await pluginManager.getPluginInfo('hbr-planner');
+    masterDir = hbrInfo?.health?.meta?.dataDir || '';
+  } catch { /* ignore */ }
+  const key = `${masterDir}|${roster?.updatedAt || ''}|${(roster?.styles || []).length}`;
+  if (cachedDict && cachedDictKey === key) return cachedDict;
+  cachedDict = buildZhTwDictionary({
+    masterDirs: masterDir ? [masterDir] : [],
+    roster,
+  });
+  cachedDictKey = key;
+  return cachedDict;
+}
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -316,8 +337,9 @@ function buildRotationPrompt({ modeKey, modeObj, difficulty, customDifficulty, g
   lines.push(
     '',
     '### 5. 输出要求',
-    '- 严格遵守 `hbr-roster-planner` 技能的发轴前脚本自检清单（逐回合 SP/OD 脚本账本、额外回合后置顺序、敌方自加防/眩晕/腐蚀状态机、苍井无敌次数与保护分离、EX 9 级 OD 硬上限与第 1 动破盾检验），输出纯净版行动轴与配装要点。',
-    '- **网页自动同步（必做）**：脚本校验通过后，必须将结构化行动轴写入/覆盖（按 `id` upsert）到 `rotations.json`（含 `title`, `modeKey`, `modeLabel`, `edition`, `goal`, `bonusNote`, `summary`, `updatedAt`, `updatedBy: "agent"`, `phases[]`；每个 phase 含 `phaseKey`, `title`, `squadId`, `tactics`, `odBudget`, `borderNote`, `gearNotes[]`, `auditSummary`, `rows[]`；每行含 `turn`, `badge`, `alert`, `zeroTurn`, `slot1`, `slot2`, `slot3` [`{styleId, char, action, cost, target, note}` 或 `null`；**所有有指向性的单体技能如 `ごきげんダンス`/`無中生有`/`夏色`/`謀略` 或多 Boss 单体攻击必须填写 `target`**], `extraTurn`, `odDr`, `shield`, `spAfter`, `enemy`），指挥室网页将通过实时监听自动刷新表格轴。',
+    '- 严格遵守 `hbr-roster-planner` 技能的发轴前脚本自检清单（逐回合 SP/OD 脚本账本、额外回合后置顺序、敌方自加防/眩晕/腐蚀状态机、苍井无敌次数与保护分离、EX 9 级 OD 硬上限与第 1 动破盾检验），输出纯净版行动轴、属性面板要求与配装要点。',
+    '- **繁中统一命名（必做）**：所有**技能名称、被动名称、战型名称（风格名）、支援战型名称与装备名称**必须使用官方**繁体中文**（可参考 `roster.json` 与 `zhTW.json`）；角色六维属性请直接使用中文全称（**力量 / 靈巧 / 體力 / 精神 / 智力 / 運氣**），不要使用 STR/DEX/VIT/SPR/INT/LCK 等字母缩写。',
+    '- **网页自动同步（必做）**：脚本校验通过后，必须将结构化行动轴写入/覆盖（按 `id` upsert）到 `rotations.json`（含 `title`, `modeKey`, `modeLabel`, `edition`, `goal`, `bonusNote`, `summary`, `updatedAt`, `updatedBy: "agent"`, `phases[]`；每个 phase 含 `phaseKey`, `title`, `squadId`, `tactics`, `odBudget`, `borderNote`, `gearNotes[]`, `auditSummary`，并**推荐填写结构化 `panelRequirements`** `{baseBorder, effectiveBorder, borderFormula, items:[{styleId, character, roleTag, requirement, status, detail}], upgradeHints[]}` **与 `loadouts[]`** `[{slot, styleId, character, styleName, lb, roleTag, roleSummary, support, statReq, sockets, equipment:{booster, chips[], accessories[]}, skills[], passives[], gearNote}]`（注意将角色作用 `roleTag`/`roleSummary` 与配装要求 `support`/`sockets`/`equipment`/`skills`/`gearNote` 分开填写），以便网页当页完整展示属性面板要求、角色作用与 6 人装备；每行 `rows[]` 含 `turn`, `badge`, `alert`, `zeroTurn`, `slot1`, `slot2`, `slot3` [`{styleId, skillLabel, char, action, cost, target, note}` 或 `null`；**所有有指向性的单体技能或多 Boss 单体攻击必须填写 `target`**], `extraTurn`, `odDr`, `shield`, `spAfter`, `enemy`），指挥室网页将通过实时监听自动刷新。',
   );
 
   if (pluginHints.length) {
@@ -381,12 +403,16 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/state' && req.method === 'GET') {
       const cfg = getAgyConfig();
       const plugins = await pluginManager.listPlugins();
+      const roster = readJson(FILES.roster);
+      const squads = readJson(FILES.squads);
+      const dict = await getZhTwDictionary(roster);
+      const rotations = normalizeRotationsData(readRotations(), { roster, squads, dict });
       return sendJson(res, 200, {
-        roster: readJson(FILES.roster),
+        roster,
         account: readJson(FILES.account),
-        squads: readJson(FILES.squads),
+        squads,
         battles: readJson(FILES.battles),
-        rotations: readRotations(),
+        rotations,
         plugins,
         agy: {
           connected: cfg.connected,
@@ -590,7 +616,14 @@ const server = http.createServer(async (req, res) => {
 
     // Rotations CRUD (supports upsert by id in POST)
     if (pathname === '/api/rotations' && req.method === 'GET') {
-      return sendJson(res, 200, readRotations());
+      const raw = readRotations();
+      if (parsedUrl.searchParams.get('raw') === '1') {
+        return sendJson(res, 200, raw);
+      }
+      const roster = readJson(FILES.roster);
+      const squads = readJson(FILES.squads);
+      const dict = await getZhTwDictionary(roster);
+      return sendJson(res, 200, normalizeRotationsData(raw, { roster, squads, dict }));
     }
 
     if (pathname === '/api/rotations' && req.method === 'POST') {
@@ -617,7 +650,12 @@ const server = http.createServer(async (req, res) => {
       }
       data.updatedAt = now;
       writeJsonAtomic(FILES.rotations, data);
-      return sendJson(res, existingIdx !== -1 ? 200 : 201, { rotation: entry, rotations: data.rotations });
+      const roster = readJson(FILES.roster);
+      const squads = readJson(FILES.squads);
+      const dict = await getZhTwDictionary(roster);
+      const normalized = normalizeRotationsData(data, { roster, squads, dict });
+      const normEntry = normalized.rotations.find((r) => r.id === id) || entry;
+      return sendJson(res, existingIdx !== -1 ? 200 : 201, { rotation: normEntry, rotations: normalized.rotations });
     }
 
     const rotationMatch = pathname.match(/^\/api\/rotations\/([^/]+)$/);
@@ -638,7 +676,12 @@ const server = http.createServer(async (req, res) => {
       };
       data.updatedAt = now;
       writeJsonAtomic(FILES.rotations, data);
-      return sendJson(res, 200, { rotation: data.rotations[idx], rotations: data.rotations });
+      const roster = readJson(FILES.roster);
+      const squads = readJson(FILES.squads);
+      const dict = await getZhTwDictionary(roster);
+      const normalized = normalizeRotationsData(data, { roster, squads, dict });
+      const normEntry = normalized.rotations.find((r) => r.id === id) || data.rotations[idx];
+      return sendJson(res, 200, { rotation: normEntry, rotations: normalized.rotations });
     }
 
     if (rotationMatch && req.method === 'DELETE') {
@@ -649,7 +692,11 @@ const server = http.createServer(async (req, res) => {
       if (data.rotations.length === before) return sendJson(res, 404, { error: 'Rotation not found' });
       data.updatedAt = new Date().toISOString();
       writeJsonAtomic(FILES.rotations, data);
-      return sendJson(res, 200, { ok: true, rotations: data.rotations });
+      const roster = readJson(FILES.roster);
+      const squads = readJson(FILES.squads);
+      const dict = await getZhTwDictionary(roster);
+      const normalized = normalizeRotationsData(data, { roster, squads, dict });
+      return sendJson(res, 200, { ok: true, rotations: normalized.rotations });
     }
 
     // Update battle cache manually if user edits JSON

@@ -17,9 +17,9 @@ Let $S$ be the weighted attack stat (including in-battle bonuses such as Score A
 - **DP-eff skills**: $S = \frac{\text{STR} + 2 \times \text{DEX}}{3}$
 - **Standard skills**: $S = \frac{\text{STR} + \text{DEX}}{2}$ (or single stat such as `1×INT` / `1×VIT` / `1×LCK` as listed on `hbr.quest`)
 
-Let $B_{\text{eff}} = \text{Enemy Border} - \max(\text{StatDown},\; 50\text{ if Crit}) - \text{AdmiralBorderDown}$ *(unified with official Ver. 6.14.0 `battle_config.json` & `hbr-planner`: Crit `-50` and StatDown `-100` take `max` and do **NOT** stack!)*
-- **StatDown (`ハッキング` / `魔王への畏怖` / `蝕` / `厄`)**: **Does NOT stack with itself** (max `-100` from Hacking/Fear/Undermine; recasting refreshes duration).
-- **Admiral Border Reduction**: Separate status (`SPECIAL_STATUS_BORDER_REFP_DOWN_BY_ADMIRAL = 50`).
+Let $B_{\text{eff}} = \text{Enemy Border} - \max(\text{StatDown},\; 50\text{ if Crit})$ *(unified with official Ver. 6.14.0 `battle_config.json` & `hbr-planner`: Crit `-50` and StatDown `-100` take `max` and do **NOT** stack!)*
+- **StatDown Priority (`max` with Crit `-50`, never stacks)**: `ハッキング / 魔王への畏怖 / 蝕 (-100)` > `禍 / Disaster Lv.10 (-70, eternal/unremovable)` > `Crit (-50)` > `厄 / Misfortune (-20, overridden by Crit -50)`. Recasting the same status refreshes duration (or raises level for `禍`).
+- **Admiral Passive (`BorderRefPDownByAdmiral`)**: `50` (e.g., `雷光の加護` / `灼熱の加護` / `銀氷の加護`) lowers **enemy offensive stats on enemy turn start** (mitigating incoming damage), **NOT** enemy defensive Border!
 - **Piecewise Base Damage** (for skill with $P_{\min}, P_{\max}, \text{Cap}$ and $\Delta = S - B_{\text{eff}}$):
   1. $\Delta \ge \text{Cap}$: $\text{Base} = P_{\max} \times (1 + 0.0025 \times (\Delta - \text{Cap}))$ *(official `MAX_POWER_GRAD_ATTACK = 25`; optional `clampAtCap: true` conservative mode clamps at $P_{\max}$).*
   2. $0 \le \Delta < \text{Cap}$: $\text{Base} = P_{\min} + (P_{\max} - P_{\min}) \times \frac{\Delta}{\text{Cap}}$
@@ -68,6 +68,8 @@ $$\text{Final Damage} = \text{Base} \times \text{B}_{\text{atk}} \times \text{B}
 $$\Delta \text{DR} = \text{Skill\_DR} \times \text{Enemy\_DR\_Rate} \times (1 + \text{DR\_Up\_Buffs}) \times (1 - \text{Enemy\_DR\_Resist})$$
 - Damage dealt (even `1` damage) does **not** affect DR gain! (e.g., Monaka's `0 SP` Double `裂斬` has `DR 22.4` AoE → `+112%` AoE DR against a `5%` enemy with 0% DR resist even if Monaka deals 1 damage).
 - **Super Down (`スーパーダウン`, Karrie `ナイトキルエッジ`)**: On inflicting Down *or hitting an already-Downed enemy*, instantly snaps DR to current Max DR (completely bypassing DR Resistance!) and raises Max DR by `+300%` until Down ends.
+- **DR Cap Stacking Rule**: `強ブレイク (+300%)` and `超ダウン (+300%)` **stack with each other** (`+600%`, e.g., EX `600% → 1200%` during Down). However, **Burst DR cap (`+300%`) from either Elemental Transcendence (`超越ゲージ 100%`) or Squad Sync (`部隊シンクロ 1000%`) does NOT stack with `強ブレイク` or `超ダウン`** (max `+300%` → `900%`), nor do duplicate applications of the same state stack.
+- **Inscription (`刻印`, `KAsakura10` `カースマーク`)**: Turn-start passive applies eternal/unremovable Inscription that accumulates all attack damage dealt while marked (including DP overkill, excluding fixed-% HP damage such as Graviton) up to `SPECIAL_STATUS_INSCRIPTION_MAX_DAMAGE = 2,000,000,000` (`2.0B`). The `0 SP` EX skill `幽界ゴーストマーチ` detonates the stored damage inside the same burst window and goes through its own independent `1B` decay curve (`2.0B → 1.503B` credited).
 
 ---
 
@@ -76,20 +78,24 @@ $$\Delta \text{DR} = \text{Skill\_DR} \times \text{Enemy\_DR\_Rate} \times (1 + 
 In the pre-battle squad Tactics Slot, **Elemental Transcendence Gauge (`超越ゲージ`)** and **Squad Sync (`部隊シンクロ`)** are **mutually exclusive** (choose one).
 
 ### 2.1 属性量表 — Elemental Transcendence Gauge (`超越ゲージ(火/氷/雷/光/闇)`)
-- **Requirement**: Include the corresponding Elemental **ADMIRAL** (max 1 `ADMIRAL` per squad).
-- **Charging (`6.14.0 define_values.json`)**: Battle-start `+15%` per matching-element style (`5` = `75%`, `6` = `90%`); normal attack / Admiral command = `+1%` (`100`); regular skill = `+4%` (`400`); **EX skill = `+10%` (`1000`)**; Extra Turn charges at `100%`.
+- **Requirement**: Strictly requires the matching **Elemental SSR ADMIRAL** (`NNanase04` Thunder / `RKayamori11` Ice / `YShirakawa10` Fire / `MNikaido07` Dark / `IcOhshima07` Light; max 1 `ADMIRAL` per squad). Null-element Admirals (e.g., `EAoi07` / `MYanagi06`) do **not** unlock any Elemental Transcendence Gauge.
+- **Charging (`6.14.0 define_values.json`)**: Mixed off-element allies are allowed in-game; battle-start `+15%` per matching-element style (`4` = `60%`, `5` = `75%`, `6` = `90%`); normal attack / Admiral command = `+1%` (`100`); regular skill = `+4%` (`400`); **EX skill = `+10%` (`1000`)**; Extra Turn charges at `100%`.
 - **100% Activation Effects (automatic, PERMANENT)**:
   1. **OD Gauge `+100%`** (instant)
-  2. **Burst State**: Guaranteed Critical Hit, Crit DMG `+100%` (non-stacking), Max DR **`+300%`** (e.g., EX base `600% + 300% = 900%`; does not stack cap with Super Down)
+  2. **Burst State** (matching-element attacks): Guaranteed Critical Hit, Crit DMG `+100%` (non-stacking), Max DR **`+300%`** (e.g., EX base `600% + 300% = 900%`; does not stack cap with `強ブレイク` or `超ダウン`)
   3. **Attack Power `+300%`** (additive in `B_atk`)
   4. **Destruction Rate gain `+10%`**
   5. **Attack Up skill effects `+20%`** & **Debuff skill effects `+20%`** (only Skill/Elem ATK Up and DEF/Elem DEF Down; `debuffEffectUp` also multiplies Fragile per `hbr/ex_damage.py`)
 
 ### 2.2 队伍量表 — Squad Sync (`部隊シンクロ` / `シンクロゲージ`)
-- **Requirement**: Set a Squad (`31A`, `31B`, `31C`, `30G`, `31D`, `31E`, `31F`, `31X`). **Mixed squads are allowed**, but only members of the selected squad receive its bonuses.
-- **Permanent Baseline Effects (from T1)**: Skill SP `-1`, High Boost (`+20%` ATK Buff / `+20%` Debuff / `+50%` Recovery; **never adds SP cost**), All Stats Up `30 + 2×Lv` up to **`+50`** at Lv.10 (stacks with Morale `+50`).
+- **Requirement**: Set a Squad (`31A`, `31B`, `31C`, `30G`, `31D`, `31E`, `31F`, `31X`). **Mixed squads are fully allowed (NOT locked to 6 same-squad members)** — **only members of the selected squad** receive the Sync bonuses (`SP -1`, High Boost, All Stats up to `+50`, Burst, and backline actions at `1000%`) and charge the Sync gauge.
+- **Permanent Baseline Effects (from T1, selected-squad members only)**: Skill SP `-1`, High Boost (`+20%` ATK Buff / `+20%` Debuff / `+50%` Recovery; **never adds SP cost**), All Stats Up `30 + 2×Lv` up to **`+50`** at Lv.10 (stacks with Morale `+50`).
 - **Charging & Decay (`0% ~ 1000.0%`)**: Initial rate by Lv (`Lv.1=0%`, `Lv.2=100%`, `Lv.3=200%`). Charged by **`+50%` per action + `+3%` per hit** (normal 3 hits = `+9%`), Extra Turns, Follow-up Attacks (`追撃` = fixed `+50%`). Taking damage decays current Sync Rate by **`floor(sync × 97 / 100)` per hit**.
-- **1000% MAX Effects**: Unlocks backline simultaneous actions (up to 6 acting in 1 turn), Burst State (Guaranteed Crit + Crit DMG Up), OD Gauge `+100%` (once), `FULL_HIGH_BOOST_ATTACK_UP = +180%`.
+- **1000% MAX Effects**:
+  1. Unlocks **backline simultaneous actions for selected-squad members only** (off-squad guests like `KAsakura10` Inscription or `RKayamori09` Diva **cannot** act from the backline and must be placed on the frontline on the burst step).
+  2. **Burst State**: Guaranteed Crit + Crit DMG **`+100%`** (non-stacking `単独発動`) + **Max DR `+300%`** (`600% → 900%`; does not stack with `強ブレイク` or `超ダウン`).
+  3. **OD Gauge `+100%`** (once per battle).
+  4. **`FULL_HIGH_BOOST_ATTACK_UP = +180%`** + `HIGH_BOOST_GIVE_DEBUFF_UP = +20%`.
 
 ---
 

@@ -500,6 +500,55 @@ test('hbr-planner direct Python bridges match calc-damage.mjs end-to-end when in
     assert.equal(loadoutRes.status, 200, JSON.stringify(loadoutRes.payload));
     assert.equal(loadoutRes.payload.result.style, 'YBungo03');
     assert.ok(loadoutRes.payload.result.slots >= 3);
+
+    const warm1 = await pm.handleRoute('hbr-planner', 'POST', '/warmup', { body: { force: true } });
+    assert.equal(warm1.status, 200, JSON.stringify(warm1.payload));
+    assert.equal(warm1.payload.result.rebuilt, true);
+    assert.ok(warm1.payload.result.meta.unique_active_skill_types >= 50);
+    assert.ok(warm1.payload.result.meta.unique_passive_skill_types >= 20);
+    assert.ok(fs.existsSync(warm1.payload.result.md_path));
+
+    const warm2 = await pm.handleRoute('hbr-planner', 'POST', '/warmup', { body: { force: false } });
+    assert.equal(warm2.status, 200, JSON.stringify(warm2.payload));
+    assert.equal(warm2.payload.result.cached, true);
+
+    const scoutRes = await pm.handleRoute('hbr-planner', 'POST', '/scout', {
+      body: {
+        event: 108,
+        mode: 'ex',
+        at: '2027-01-01T14:00+09:00',
+        rule: 'D',
+        targets: [1600000, 1800000],
+      },
+    });
+    assert.equal(scoutRes.status, 200, JSON.stringify(scoutRes.payload));
+    assert.equal(scoutRes.payload.result.warmup.cached, true);
+    assert.deepEqual(scoutRes.payload.result.weak_elements, ['Dark', 'Light', 'Thunder']);
+    assert.equal(scoutRes.payload.result.enemy_border, 1000);
+    assert.ok(scoutRes.payload.result.turn_curve.length >= 6);
+    assert.ok(scoutRes.payload.result.top_carries.length > 0);
+    assert.ok(scoutRes.payload.result.high_dr_skills.length > 0);
+    assert.equal(scoutRes.payload.result.coverage_audit.zero_silent_drops, true);
+    assert.ok(scoutRes.payload.result.mechanics_by_family.debuffs_and_dr.active.BreakDownTurnUp?.length > 0);
+    assert.ok(scoutRes.payload.result.mechanics_by_family.buffs_and_multipliers.active.Zone?.length > 0);
+    assert.ok(scoutRes.payload.result.mechanics_by_family.buffs_and_multipliers.active.MindEye?.length > 0);
+    assert.ok(scoutRes.payload.result.mechanics_by_family.defense_sustain_control.active.RemoveBuff?.length > 0);
+
+    const scoutNormal = await pm.handleRoute('hbr-planner', 'POST', '/scout', {
+      body: {
+        event: 108,
+        mode: 'normal',
+        at: '2027-01-01T14:00+09:00',
+        rule: 'C',
+      },
+    });
+    assert.equal(scoutNormal.status, 200, JSON.stringify(scoutNormal.payload));
+    assert.equal(scoutNormal.payload.result.enemy_border, 800);
+    assert.equal(scoutNormal.payload.result.enemies[0].effective_border, 800);
+    assert.equal(scoutNormal.payload.result.enemies[0].has_e_shield, false);
+
+    const auditBad = await pm.handleRoute('hbr-planner', 'POST', '/audit', { body: {} });
+    assert.equal(auditBad.status, 400);
   }
 
   fs.rmSync(tmp, { recursive: true, force: true });

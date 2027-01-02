@@ -7,7 +7,7 @@
   <link rel="icon" type="image/png" href="/icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500&family=Noto+Serif+SC:wght@500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600&family=Noto+Sans+TC:wght@400;500&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet" />
   <script>
     try {
       var _t = localStorage.getItem('seraph_theme_v1');
@@ -22,48 +22,41 @@
       <div class="brand-frame">
         <img class="brand-mark-img" src="/icon.png" alt="Seraph" />
       </div>
-      <span class="brand-title">炽天使指挥室</span>
+      <div class="brand-copy">
+        <span class="brand-title">炽天使指挥室</span>
+        <span class="brand-tag">SERAPH</span>
+      </div>
     </div>
 
     <nav class="tabs" role="tablist" aria-label="主导航">
-      <button class="tab-btn active" data-tab="roster" role="tab">
-        <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <button class="tab-btn active" data-tab="rotations" role="tab" aria-selected="true">
+        <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="9" y1="6" x2="20" y2="6"></line>
+          <line x1="9" y1="12" x2="20" y2="12"></line>
+          <line x1="9" y1="18" x2="20" y2="18"></line>
+          <circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none"></circle>
+          <circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none"></circle>
+          <circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none"></circle>
+        </svg>
+        <span>行动轴</span>
+        <span class="count" id="tab-rotation-count">0</span>
+      </button>
+      <button class="tab-btn" data-tab="battles" role="tab" aria-selected="false">
+        <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5 15.5 8.5"></polygon>
+        </svg>
+        <span>战术排轴</span>
+      </button>
+      <button class="tab-btn" data-tab="roster" role="tab" aria-selected="false">
+        <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
           <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
           <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
           <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
         </svg>
-        <span>仓库</span>
+        <span>战型仓库</span>
         <span class="count" id="tab-roster-count">0</span>
-      </button>
-      <button class="tab-btn" data-tab="squads" role="tab">
-        <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-          <circle cx="9" cy="7" r="3.5"></circle>
-          <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-          <path d="M16 3.13a3.5 3.5 0 0 1 0 6.75"></path>
-        </svg>
-        <span>编队</span>
-        <span class="count" id="tab-squad-count">0</span>
-      </button>
-      <button class="tab-btn" data-tab="battles" role="tab">
-        <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="9"></circle>
-          <polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5 15.5 8.5"></polygon>
-        </svg>
-        <span>排轴</span>
-      </button>
-      <button class="tab-btn" data-tab="rotations" role="tab">
-        <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="9" y1="6" x2="20" y2="6"></line>
-          <line x1="9" y1="12" x2="20" y2="12"></line>
-          <line x1="9" y1="18" x2="20" y2="18"></line>
-          <circle cx="4.5" cy="6" r="1"></circle>
-          <circle cx="4.5" cy="12" r="1"></circle>
-          <circle cx="4.5" cy="18" r="1"></circle>
-        </svg>
-        <span>行动轴</span>
-        <span class="count" id="tab-rotation-count">0</span>
       </button>
     </nav>
 
@@ -84,7 +77,7 @@
         <span id="account-pill-text">+3 SP</span>
       </button>
       <span class="status-dot" id="agy-status" title="连接状态"></span>
-      <button class="icon-circle-btn" id="btn-theme-toggle" title="切换宣纸 / 墨夜主题" aria-label="切换主题">
+      <button class="icon-circle-btn" id="btn-theme-toggle" title="切换绯纸 / 墨夜主题" aria-label="切换主题">
         <svg class="ui-ico ico-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path>
         </svg>
@@ -110,167 +103,96 @@
   </header>
 
   <main class="container">
-    <!-- ==================== TAB 1: ROSTER ==================== -->
-    <section id="panel-roster" class="panel active">
-      <div class="toolbar">
-        <div class="toolbar-row">
-          <div class="search-wrap">
-            <svg class="search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="7"></circle>
-              <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
-            </svg>
-            <input type="search" id="filter-search" class="search-input" placeholder="搜索角色或风格名…" />
-          </div>
-          <select id="filter-elem" class="select-input">
-            <option value="">属性</option>
-            <option value="火">火</option>
-            <option value="冰">冰</option>
-            <option value="雷">雷</option>
-            <option value="光">光</option>
-            <option value="闇">闇</option>
-            <option value="无">无</option>
-          </select>
-          <select id="filter-role" class="select-input">
-            <option value="">职能</option>
-            <option value="Attacker">ATK</option>
-            <option value="Breaker">BRK</option>
-            <option value="Blaster">BLA</option>
-            <option value="Buffer">BUF</option>
-            <option value="Debuffer">DBF</option>
-            <option value="Defender">DEF</option>
-            <option value="Healer">HLR</option>
-            <option value="Admiral">ADM</option>
-            <option value="Rider">RDR</option>
-          </select>
-          <select id="filter-rarity" class="select-input">
-            <option value="">稀有度</option>
-            <option value="紫SS">紫SS</option>
-            <option value="金SS">金SS</option>
-          </select>
-          <select id="filter-lb" class="select-input">
-            <option value="">突破</option>
-            <option value="4">LB4</option>
-            <option value="3+">LB3+</option>
-            <option value="1+">LB1+</option>
-            <option value="0">LB0</option>
-          </select>
-          <button class="btn btn-primary btn-sm" id="btn-add-style">
-            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-            <span>新增</span>
-          </button>
-        </div>
-
-        <div class="chip-bar">
-          <div class="chip-row" id="squad-chips"></div>
-          <span class="summary-text" id="roster-summary">0 / 0</span>
-        </div>
-      </div>
-
-      <div class="roster-grid" id="roster-grid"></div>
-    </section>
-
-    <!-- ==================== TAB 2: SQUADS ==================== -->
-    <section id="panel-squads" class="panel">
-      <div class="squads-layout">
-        <aside class="squad-list-pane card">
+    <!-- ==================== TAB 1: ROTATIONS (CENTERPIECE) ==================== -->
+    <section id="panel-rotations" class="panel active">
+      <div class="rotations-layout" id="rotations-layout">
+        <aside class="rot-list-pane card">
           <div class="pane-header">
-            <h3>编队</h3>
-            <button class="icon-action-btn" id="btn-new-squad" title="新建编队" aria-label="新建编队">
-              <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-            </button>
+            <h3>行动轴库</h3>
+            <span class="pane-count mono" id="rot-sidebar-count">0</span>
           </div>
-          <div id="squad-list" class="squad-list"></div>
+          <div class="rot-mode-pills" id="rot-mode-pills" role="group" aria-label="模式筛选">
+            <button class="rot-mode-pill active" data-mode="" type="button">全部</button>
+            <button class="rot-mode-pill" data-mode="score_attack" type="button">积分</button>
+            <button class="rot-mode-pill" data-mode="astrarium" type="button">恒星</button>
+            <button class="rot-mode-pill" data-mode="anachronies_ex" type="button">异时层</button>
+            <button class="rot-mode-pill" data-mode="encounter" type="button">遭遇</button>
+          </div>
+          <div id="rot-list" class="rot-list"></div>
         </aside>
 
-        <div class="squad-editor-pane card" id="squad-editor-pane">
-          <div class="empty-state" id="squad-empty">选择或新建一个编队</div>
-          <div id="squad-view" class="hidden"></div>
-          <div id="squad-editor" class="hidden">
-            <div class="editor-top">
-              <div class="field-group grow">
-                <label>编队名称</label>
-                <input type="text" id="sq-name" class="text-input" placeholder="如：EX 规则 G 31C 魔王队" />
-              </div>
-              <div class="field-group">
-                <label>模式</label>
-                <select id="sq-tag" class="select-input">
-                  <option value="普通 积分挑战">普通 积分挑战</option>
-                  <option value="EX 积分挑战">EX 积分挑战</option>
-                  <option value="恒星战">恒星战</option>
-                  <option value="异时层 EX">异时层 EX</option>
-                  <option value="遭遇战">遭遇战</option>
-                  <option value="通用">通用</option>
-                </select>
-              </div>
-            </div>
+        <div class="rot-view-pane card">
+          <div class="empty-state" id="rot-empty">
+            <div class="empty-title">暂无已同步的行动轴</div>
+            <div>在「战术排轴」发起后，验算完成的行动轴与配装将自动实时同步到这里。</div>
+          </div>
 
-            <div class="editor-top">
-              <div class="field-group">
-                <label>战术槽</label>
-                <select id="sq-tactics-type" class="select-input">
-                  <option value="elemental_transcendence">属性超越量表</option>
-                  <option value="squad_sync">部队同步</option>
-                  <option value="none">不指定</option>
-                </select>
-              </div>
-              <div class="field-group grow">
-                <label>战术说明</label>
-                <input type="text" id="sq-tactics-value" class="text-input" placeholder="如：31C 同步 200% / 火超越" />
-              </div>
-            </div>
-
-            <div class="validation-strip" id="sq-validation"></div>
-
-            <div class="squad-slots" id="sq-slots"></div>
-
-            <div class="field-group">
-              <label>备注</label>
-              <textarea id="sq-notes" class="textarea-input" rows="4" placeholder="关键机制或最高分记录…"></textarea>
-            </div>
-
-            <div class="editor-actions">
-              <div class="left-actions">
-                <button class="btn btn-primary" id="btn-save-squad">
-                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="20 6 9 17 4 12"></polyline>
+          <div id="rot-viewer" class="hidden">
+            <div class="rot-hero">
+              <div class="rot-hero-main">
+                <button class="icon-action-btn rot-sidebar-btn" id="btn-toggle-rot-sidebar" title="收起 / 展开侧栏" aria-label="收起或展开侧栏">
+                  <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                    <line x1="9" y1="4" x2="9" y2="20"></line>
                   </svg>
-                  <span>保存</span>
                 </button>
-                <button class="btn btn-ghost" id="btn-cancel-squad-edit">取消</button>
-                <button class="btn btn-accent" id="btn-use-squad-dispatch">
+                <div class="rot-heading-group">
+                  <div class="rot-kicker-row" id="rot-kicker-row"></div>
+                  <h1 id="rot-title" class="rot-title"></h1>
+                  <div id="rot-goal-line" class="rot-goal-line hidden"></div>
+                </div>
+              </div>
+
+              <div class="rot-toolbar">
+                <div class="rot-density-seg" id="rot-density-seg" role="group" aria-label="表格显示模式">
+                  <button class="seg-btn active" data-density="compact" type="button">清爽</button>
+                  <button class="seg-btn" data-density="full" type="button">详表</button>
+                </div>
+                <button class="icon-action-btn" id="btn-copy-rot-md" title="复制 Markdown" aria-label="复制 Markdown">
                   <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <line x1="5" y1="12" x2="19" y2="12"></line>
-                    <polyline points="12 5 19 12 12 19"></polyline>
+                    <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
                   </svg>
-                  <span>去排轴</span>
+                </button>
+                <button class="icon-action-btn" id="btn-reset-rot-checks" title="重置打勾进度" aria-label="重置打勾进度">
+                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="1 4 1 10 7 10"></polyline>
+                    <path d="M3.5 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+                  </svg>
+                </button>
+                <button class="icon-action-btn danger-hover" id="btn-delete-rot" title="删除行动轴" aria-label="删除行动轴">
+                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                    <path d="M10 11v6"></path>
+                    <path d="M14 11v6"></path>
+                  </svg>
                 </button>
               </div>
-              <button class="icon-action-btn danger-hover" id="btn-delete-squad" title="删除编队" aria-label="删除编队">
-                <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="3 6 5 6 21 6"></polyline>
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-                  <path d="M10 11v6"></path>
-                  <path d="M14 11v6"></path>
-                </svg>
-              </button>
             </div>
+
+            <div id="rot-bonus-ribbon" class="rot-bonus-ribbon hidden"></div>
+
+            <details id="rot-overview-drawer" class="rot-overview-drawer">
+              <summary>战术总览与当期验算记录</summary>
+              <div class="rot-overview-body">
+                <div id="rot-summary" class="rot-summary"></div>
+              </div>
+            </details>
+
+            <div id="rot-phase-tabs" class="rot-phase-tabs"></div>
+            <div id="rot-phases"></div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ==================== TAB 3: BATTLES & DISPATCH ==================== -->
+    <!-- ==================== TAB 2: BATTLES & DISPATCH ==================== -->
     <section id="panel-battles" class="panel">
       <div class="mode-seg" id="mode-cards"></div>
 
       <div class="battles-layout">
-        <!-- Left: Cached Battle Info + Low-Frequency Sync -->
+        <!-- Left: Cached Battle Info + Sync -->
         <div class="card battle-info-pane">
           <div class="pane-header">
             <div>
@@ -300,7 +222,7 @@
             </div>
           </div>
           <div class="sync-caption">
-            <span>点击直连 master.hbr.quest JSON API（无需浏览器抓取）</span>
+            <span>直连 master.hbr.quest JSON API（无需浏览器抓取）</span>
             <label class="checkbox-inline"><input type="checkbox" id="chk-force-sync" /> 忽略冷却</label>
           </div>
 
@@ -367,17 +289,20 @@
           </div>
 
           <div class="field-group">
-            <label>目标</label>
+            <label>分数 / 通关目标</label>
             <input type="text" id="disp-goal" class="text-input" placeholder="如：拿满 280 万 / 高分稳过" />
           </div>
 
           <div class="editor-top">
             <div class="field-group grow">
-              <label>参考编队</label>
+              <div class="field-label-row">
+                <label for="disp-squad">参考编队</label>
+                <button class="text-link-btn" id="btn-manage-squads" type="button">管理编队 (<span id="inline-squad-count">0</span>)</button>
+              </div>
               <select id="disp-squad" class="select-input"></select>
             </div>
             <div class="field-group">
-              <label>模型</label>
+              <label for="disp-model">模型</label>
               <select id="disp-model" class="select-input">
                 <option value="pro">pro</option>
                 <option value="flash">flash</option>
@@ -414,86 +339,150 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 4: ROTATION TABLES ==================== -->
-    <section id="panel-rotations" class="panel">
-      <div class="rotations-layout" id="rotations-layout">
-        <aside class="rot-list-pane card">
-          <div class="pane-header">
-            <h3>行动轴库</h3>
+    <!-- ==================== TAB 3: ROSTER ==================== -->
+    <section id="panel-roster" class="panel">
+      <div class="toolbar">
+        <div class="toolbar-row">
+          <div class="search-wrap">
+            <svg class="search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+            </svg>
+            <input type="search" id="filter-search" class="search-input" placeholder="搜索角色、战型名、技能名或别称…" />
           </div>
-          <div class="field-group" style="margin-bottom:10px">
-            <select id="rot-filter-mode" class="select-input">
-              <option value="">全部模式</option>
-              <option value="score_attack">积分挑战</option>
-              <option value="astrarium">恒星战</option>
-              <option value="anachronies_ex">异时层 EX</option>
-              <option value="encounter">遭遇战</option>
-            </select>
-          </div>
-          <div id="rot-list" class="rot-list"></div>
-        </aside>
+          <select id="filter-elem" class="select-input">
+            <option value="">属性</option>
+            <option value="火">火</option>
+            <option value="冰">冰</option>
+            <option value="雷">雷</option>
+            <option value="光">光</option>
+            <option value="闇">闇</option>
+            <option value="无">无</option>
+          </select>
+          <select id="filter-role" class="select-input">
+            <option value="">职能</option>
+            <option value="Attacker">ATK</option>
+            <option value="Breaker">BRK</option>
+            <option value="Blaster">BLA</option>
+            <option value="Buffer">BUF</option>
+            <option value="Debuffer">DBF</option>
+            <option value="Defender">DEF</option>
+            <option value="Healer">HLR</option>
+            <option value="Admiral">ADM</option>
+            <option value="Rider">RDR</option>
+          </select>
+          <select id="filter-rarity" class="select-input">
+            <option value="">稀有度</option>
+            <option value="紫SS">紫SS</option>
+            <option value="金SS">金SS</option>
+          </select>
+          <select id="filter-lb" class="select-input">
+            <option value="">突破</option>
+            <option value="4">LB4</option>
+            <option value="3+">LB3+</option>
+            <option value="1+">LB1+</option>
+            <option value="0">LB0</option>
+          </select>
+          <button class="btn btn-primary btn-sm" id="btn-add-style">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span>新增战型</span>
+          </button>
+        </div>
 
-        <div class="rot-view-pane card">
-          <div class="empty-state" id="rot-empty">暂无已同步的行动轴。<br/>在「排轴」发起后，校验完成的行动轴会自动同步到这里。</div>
-          <div id="rot-viewer" class="hidden">
-            <div class="rot-header">
-              <div class="rot-header-main">
-                <div class="rot-title-row">
-                  <button class="icon-action-btn rot-sidebar-btn" id="btn-toggle-rot-sidebar" title="收起 / 展开侧栏" aria-label="收起或展开侧栏">
-                    <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <rect x="3" y="4" width="18" height="16" rx="2"></rect>
-                      <line x1="9" y1="4" x2="9" y2="20"></line>
-                    </svg>
-                  </button>
-                  <div class="rot-heading-group">
-                    <h2 id="rot-title" class="rot-title"></h2>
-                    <div id="rot-meta" class="rot-subtitle"></div>
-                  </div>
-                </div>
-              </div>
-              <div class="rot-toolbar">
-                <div class="rot-density-seg" id="rot-density-seg" role="group" aria-label="显示模式">
-                  <button class="seg-btn active" data-density="compact" type="button">清爽</button>
-                  <button class="seg-btn" data-density="full" type="button">详表</button>
-                </div>
-                <button class="icon-action-btn" id="btn-copy-rot-md" title="复制 Markdown" aria-label="复制 Markdown">
-                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="9" y="9" width="11" height="11" rx="2"></rect>
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                  </svg>
-                </button>
-                <button class="icon-action-btn" id="btn-reset-rot-checks" title="重置打勾进度" aria-label="重置打勾进度">
-                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="1 4 1 10 7 10"></polyline>
-                    <path d="M3.5 15a9 9 0 1 0 2.13-9.36L1 10"></path>
-                  </svg>
-                </button>
-                <button class="icon-action-btn danger-hover" id="btn-delete-rot" title="删除行动轴" aria-label="删除行动轴">
-                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-                    <path d="M10 11v6"></path>
-                    <path d="M14 11v6"></path>
-                  </svg>
-                </button>
-              </div>
-            </div>
-            <details id="rot-overview-drawer" class="rot-overview-drawer">
-              <summary>概览与当期说明</summary>
-              <div class="rot-overview-body">
-                <div id="rot-bonus-line" class="rot-bonus-line hidden"></div>
-                <div id="rot-summary" class="rot-summary"></div>
-              </div>
-            </details>
-            <div id="rot-phase-tabs" class="rot-phase-tabs"></div>
-            <div id="rot-phases"></div>
-          </div>
+        <div class="chip-bar">
+          <div class="chip-row" id="squad-chips"></div>
+          <span class="summary-text" id="roster-summary">0 / 0</span>
         </div>
       </div>
+
+      <div class="roster-grid" id="roster-grid"></div>
     </section>
   </main>
 
   <!-- ==================== MODALS ==================== -->
+  <!-- Reference Squad Manager Modal (replaces legacy standalone Squads tab) -->
+  <div id="modal-squads" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <div class="modal-header-left">
+          <h3>参考编队管理</h3>
+          <button class="btn btn-ghost btn-sm" id="btn-new-squad" type="button">+ 新建编队</button>
+        </div>
+        <button class="icon-btn" data-close-modal="modal-squads" aria-label="关闭">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body modal-squads-body">
+        <aside class="msq-sidebar">
+          <div id="squad-list" class="squad-list"></div>
+        </aside>
+        <div class="msq-main">
+          <div class="empty-state" id="squad-empty">选择或新建一个参考编队</div>
+          <div id="squad-editor" class="hidden">
+            <div class="editor-top">
+              <div class="field-group grow">
+                <label>编队名称</label>
+                <input type="text" id="sq-name" class="text-input" placeholder="如：EX 规则 B 5雷1闇队" />
+              </div>
+              <div class="field-group">
+                <label>模式标签</label>
+                <select id="sq-tag" class="select-input">
+                  <option value="普通 积分挑战">普通 积分挑战</option>
+                  <option value="EX 积分挑战">EX 积分挑战</option>
+                  <option value="恒星战">恒星战</option>
+                  <option value="异时层 EX">异时层 EX</option>
+                  <option value="遭遇战">遭遇战</option>
+                  <option value="通用">通用</option>
+                </select>
+              </div>
+            </div>
+            <div class="editor-top">
+              <div class="field-group">
+                <label>战术槽</label>
+                <select id="sq-tactics-type" class="select-input">
+                  <option value="elemental_transcendence">属性超越量表</option>
+                  <option value="squad_sync">部队同步</option>
+                  <option value="none">不指定</option>
+                </select>
+              </div>
+              <div class="field-group grow">
+                <label>战术说明</label>
+                <input type="text" id="sq-tactics-value" class="text-input" placeholder="如：雷超越量表 / 31C 同步 100%" />
+              </div>
+            </div>
+            <div class="validation-strip" id="sq-validation"></div>
+            <div class="squad-slots" id="sq-slots"></div>
+            <div class="field-group">
+              <label>备注</label>
+              <textarea id="sq-notes" class="textarea-input" rows="3" placeholder="关键机制或最高分记录…"></textarea>
+            </div>
+            <div class="editor-actions">
+              <div class="left-actions">
+                <button class="btn btn-primary" id="btn-save-squad" type="button">保存编队</button>
+                <button class="btn btn-accent" id="btn-use-squad-dispatch" type="button">选用于排轴</button>
+              </div>
+              <button class="icon-action-btn danger-hover" id="btn-delete-squad" title="删除编队" aria-label="删除编队" type="button">
+                <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                  <path d="M10 11v6"></path>
+                  <path d="M14 11v6"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Account Settings Modal -->
   <div id="modal-account" class="modal hidden">
     <div class="modal-backdrop"></div>
@@ -544,7 +533,7 @@
     <div class="modal-backdrop"></div>
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="ms-title">编辑风格</h3>
+        <h3 id="ms-title">编辑战型</h3>
         <button class="icon-btn" data-close-modal="modal-style" aria-label="关闭">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -557,8 +546,8 @@
           <img id="ms-portrait-img" class="modal-portrait" src="" alt="" />
         </div>
         <div class="form-grid">
-          <div class="field-group"><label>角色名</label><input type="text" id="ms-char" class="text-input" /></div>
-          <div class="field-group"><label>风格名称</label><input type="text" id="ms-name" class="text-input" /></div>
+          <div class="field-group"><label>角色名（繁中）</label><input type="text" id="ms-char" class="text-input" /></div>
+          <div class="field-group"><label>战型名称（繁中）</label><input type="text" id="ms-name" class="text-input" /></div>
           <div class="field-group">
             <label>部队</label>
             <select id="ms-squad" class="select-input">
@@ -608,14 +597,14 @@
         </div>
 
         <div class="stats-row">
-          <div class="field-group"><label>力 STR</label><input type="number" id="ms-str" class="text-input mono" placeholder="-" /></div>
-          <div class="field-group"><label>灵 DEX</label><input type="number" id="ms-dex" class="text-input mono" placeholder="-" /></div>
-          <div class="field-group"><label>知 INT</label><input type="number" id="ms-int" class="text-input mono" placeholder="-" /></div>
-          <div class="field-group"><label>运 LCK</label><input type="number" id="ms-lck" class="text-input mono" placeholder="-" /></div>
+          <div class="field-group"><label>力量</label><input type="number" id="ms-str" class="text-input mono" placeholder="-" /></div>
+          <div class="field-group"><label>靈巧</label><input type="number" id="ms-dex" class="text-input mono" placeholder="-" /></div>
+          <div class="field-group"><label>智力</label><input type="number" id="ms-int" class="text-input mono" placeholder="-" /></div>
+          <div class="field-group"><label>運氣</label><input type="number" id="ms-lck" class="text-input mono" placeholder="-" /></div>
         </div>
         <div id="ms-est-hint" class="muted-note mono hidden"></div>
         <div id="ms-skills-wrap" class="ms-skills-wrap hidden">
-          <div class="ms-skills-label">技能列表（繁中）</div>
+          <div class="ms-skills-label">战型技能（繁中）</div>
           <div id="ms-skills-list" class="ms-skills-list"></div>
         </div>
 
@@ -635,7 +624,7 @@
     <div class="modal-backdrop"></div>
     <div class="modal-card modal-wide">
       <div class="modal-header">
-        <h3 id="mp-title">选择角色</h3>
+        <h3 id="mp-title">选择战型</h3>
         <button class="icon-btn" data-close-modal="modal-picker" aria-label="关闭">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -650,7 +639,7 @@
               <circle cx="11" cy="11" r="7"></circle>
               <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
             </svg>
-            <input type="search" id="mp-search" class="search-input" placeholder="搜索角色名、风格名、部队…" />
+            <input type="search" id="mp-search" class="search-input" placeholder="搜索角色名、战型名、部队…" />
           </div>
           <select id="mp-squad" class="select-input">
             <option value="">全部部队</option>
@@ -660,7 +649,8 @@
           </select>
           <select id="mp-elem" class="select-input">
             <option value="">全部属性</option>
-            <option>火</option><option>冰</option><option>雷</option><option>光</option><option>闇</option><option>无</option>
+            <option value="火">火</option><option value="冰">冰</option><option value="雷">雷</option>
+            <option value="光">光</option><option value="闇">闇</option><option value="无">无</option>
           </select>
         </div>
         <div id="mp-list" class="picker-grid"></div>

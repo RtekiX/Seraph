@@ -7,11 +7,10 @@ const state = {
   plugins: [],
   agy: { connected: false },
   paths: {},
-  activeTab: 'roster',
+  activeTab: 'rotations',
   filterSquad: '',
   selectedSquadId: null,
   draftSquad: null,
-  squadEditMode: false,
   pickerSlotIndex: 0,
   editingStyleId: null,
   selectedModeKey: 'score_attack',
@@ -21,12 +20,14 @@ const state = {
   selectedPhaseIndex: -1,
   rotDensity: 'compact',
   rotSidebarCollapsed: false,
-  expandedRows: {},
+  collapsedLoadouts: {},
   checkedRows: {},
   lastDispatchedConvId: null,
   pollTimer: null,
   eventSource: null,
 };
+
+const VALID_TABS = new Set(['rotations', 'battles', 'roster']);
 
 try {
   state.checkedRows = JSON.parse(localStorage.getItem('hbr_rot_checks_v1') || '{}') || {};
@@ -34,6 +35,8 @@ try {
   state.checkedRows = {};
 }
 try {
+  const savedTab = localStorage.getItem('seraph_active_tab_v2');
+  if (VALID_TABS.has(savedTab)) state.activeTab = savedTab;
   const savedDensity = localStorage.getItem('seraph_rot_density_v1');
   if (savedDensity === 'compact' || savedDensity === 'full') state.rotDensity = savedDensity;
   state.rotSidebarCollapsed = localStorage.getItem('seraph_rot_sidebar_v1') === '1';
@@ -46,24 +49,37 @@ const ROLE_SHORT = {
   Buffer: 'BUF', Debuffer: 'DBF', Defender: 'DEF',
   Healer: 'HLR', Admiral: 'ADM', Rider: 'RDR',
 };
+const WEAPON_ZH = { 斩: '斩', 斬: '斩', 突: '突', 打: '打' };
 
 const ELEM_META = {
-  火: { cls: 'el-fire', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.5 2.2c.4 3.2-1.4 5.3-2.6 7-.6-.9-1-2.1-1-3.3C6.1 8 5 10.9 5 13.7 5 17.8 8.1 21 12 21s7-3.2 7-7.2c0-4.7-3.2-8.8-6.5-11.6z"/></svg>` },
-  冰: { cls: 'el-ice', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="2.5" x2="12" y2="21.5"/><line x1="3.8" y1="7.2" x2="20.2" y2="16.8"/><line x1="20.2" y1="7.2" x2="3.8" y2="16.8"/></svg>` },
-  雷: { cls: 'el-thunder', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13.2 2 4 13.5 11.4 13.5 10.8 22 20 10.5 12.6 10.5 13.2 2"/></svg>` },
-  光: { cls: 'el-light', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.2 6.8L21 11.5l-6.8 2.2L12 20.5l-2.2-6.8L3 11.5l6.8-2.2L12 2.5z"/></svg>` },
-  闇: { cls: 'el-dark', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.8 8.8 0 1 0 11 11z"/></svg>` },
-  无: { cls: 'el-none', svg: `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polygon points="12 3 21 12 12 21 3 12 12 3"/></svg>` },
+  火: { cls: 'el-fire', label: '火', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.5 2.2c.4 3.2-1.4 5.3-2.6 7-.6-.9-1-2.1-1-3.3C6.1 8 5 10.9 5 13.7 5 17.8 8.1 21 12 21s7-3.2 7-7.2c0-4.7-3.2-8.8-6.5-11.6z"/></svg>` },
+  冰: { cls: 'el-ice', label: '冰', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="2.5" x2="12" y2="21.5"/><line x1="3.8" y1="7.2" x2="20.2" y2="16.8"/><line x1="20.2" y1="7.2" x2="3.8" y2="16.8"/></svg>` },
+  雷: { cls: 'el-thunder', label: '雷', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13.2 2 4 13.5 11.4 13.5 10.8 22 20 10.5 12.6 10.5 13.2 2"/></svg>` },
+  光: { cls: 'el-light', label: '光', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.2 6.8L21 11.5l-6.8 2.2L12 20.5l-2.2-6.8L3 11.5l6.8-2.2L12 2.5z"/></svg>` },
+  闇: { cls: 'el-dark', label: '闇', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.8 8.8 0 1 0 11 11z"/></svg>` },
+  暗: { cls: 'el-dark', label: '闇', svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.8 8.8 0 1 0 11 11z"/></svg>` },
+  无: { cls: 'el-none', label: '无', svg: `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polygon points="12 3 21 12 12 21 3 12 12 3"/></svg>` },
+  無: { cls: 'el-none', label: '无', svg: `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polygon points="12 3 21 12 12 21 3 12 12 3"/></svg>` },
 };
+
+const MODE_ICONS = {
+  score_attack: `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"></path><path d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"></path></svg>`,
+  astrarium: `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 14.9 8.6 22 9.3 16.6 14 18.2 21 12 17.3 5.8 21 7.4 14 2 9.3 9.1 8.6 12 2"></polygon></svg>`,
+  anachronies_ex: `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 12 12 17 22 12"></polyline><polyline points="2 17 12 22 22 17"></polyline></svg>`,
+  encounter: `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"></polyline><line x1="13" y1="19" x2="19" y2="13"></line><line x1="16" y1="16" x2="20" y2="20"></line></svg>`,
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 function getElemCls(elem) {
   return ELEM_META[elem]?.cls || 'el-none';
 }
 
 function renderElemBadge(elem, withLabel = false) {
-  const m = ELEM_META[elem] || ELEM_META['无'];
-  const label = withLabel ? `<span>${escapeHtml(elem)}</span>` : '';
-  return `<span class="elem-gem ${m.cls}${withLabel ? ' with-label' : ''}" title="${escapeHtml(elem)}">${m.svg}${label}</span>`;
+  const m = ELEM_META[elem] || ELEM_META['無'];
+  const label = withLabel ? `<span>${escapeHtml(m.label)}</span>` : '';
+  return `<span class="elem-gem ${m.cls}${withLabel ? ' with-label' : ''}" title="${escapeHtml(m.label)}">${m.svg}${label}</span>`;
 }
 
 function renderLbPips(lb) {
@@ -76,12 +92,9 @@ function parsePhaseTitle(rawTitle) {
   const raw = String(rawTitle || '').trim();
   const m = raw.match(/^(.*?)[（(]([^）)]+)[）)]\s*$/);
   if (!m) return { main: raw, chips: [] };
-  const chips = m[2].split(/\s*\/\s*|\s*｜\s*/).map((s) => s.trim()).filter(Boolean);
+  const chips = m[2].split(/\s+\/\s+|\s*｜\s*/).map((s) => s.trim()).filter(Boolean);
   return { main: m[1].trim(), chips };
 }
-
-const $ = (sel) => document.querySelector(sel);
-const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 function toast(msg, duration = 2200) {
   const el = $('#toast');
@@ -99,6 +112,13 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function formatTime(iso) {
+  if (!iso) return '尚未同步';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
 async function api(url, opts = {}) {
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json' },
@@ -109,10 +129,22 @@ async function api(url, opts = {}) {
   return data;
 }
 
+function switchTab(tab) {
+  if (!VALID_TABS.has(tab)) tab = 'rotations';
+  state.activeTab = tab;
+  try { localStorage.setItem('seraph_active_tab_v2', tab); } catch { /* ignore */ }
+  $$('.tab-btn').forEach((b) => {
+    const active = b.dataset.tab === tab;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  $$('.panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${tab}`));
+}
+
 async function loadState(silent = false, changedFiles = []) {
   const data = await api('/api/state');
   const onlyRotationsChanged = changedFiles.length > 0 && changedFiles.every((f) => f === 'rotations.json');
-  const squadEditorFocused = document.activeElement?.closest('#squad-editor');
+  const squadModalOpen = !$('#modal-squads')?.classList.contains('hidden');
 
   state.roster = data.roster;
   state.account = data.account;
@@ -128,7 +160,7 @@ async function loadState(silent = false, changedFiles = []) {
   } else if (state.selectedSquadId && !state.squads.squads.some((q) => q.id === state.selectedSquadId)) {
     state.selectedSquadId = state.squads.squads[0]?.id || null;
   }
-  if (!(onlyRotationsChanged && squadEditorFocused)) {
+  if (!(onlyRotationsChanged && squadModalOpen)) {
     syncDraftFromSelected();
   }
 
@@ -147,8 +179,9 @@ async function loadState(silent = false, changedFiles = []) {
   renderHeader();
   renderAccountModalFields();
   renderRoster();
-  if (!(onlyRotationsChanged && squadEditorFocused)) {
-    renderSquads();
+  renderDispatchSquadOptions();
+  if (squadModalOpen && !onlyRotationsChanged) {
+    renderSquadManagerModal();
   }
   renderBattles();
   renderRotations();
@@ -161,11 +194,9 @@ function applyTheme(mode) {
   document.documentElement.dataset.theme = resolved;
   const btn = $('#btn-theme-toggle');
   if (btn) {
-    btn.title = resolved === 'dark' ? '切换至晴空亮色主题' : '切换至星夜暗色主题';
+    btn.title = resolved === 'dark' ? '切换至绯纸亮色主题' : '切换至墨夜暗色主题';
   }
-  try {
-    localStorage.setItem('seraph_theme_v1', resolved);
-  } catch { /* ignore storage errors */ }
+  try { localStorage.setItem('seraph_theme_v1', resolved); } catch { /* ignore */ }
 }
 
 function initTheme() {
@@ -192,7 +223,7 @@ function connectLiveEvents() {
       try {
         await loadState(true, files);
         if (files.includes('rotations.json')) {
-          toast('排轴已自动同步到网页', 3000);
+          toast('行动轴已自动同步至页面', 3000);
         } else {
           toast('本地数据已自动同步', 2200);
         }
@@ -203,7 +234,6 @@ function connectLiveEvents() {
 
 function renderHeader() {
   $('#tab-roster-count').textContent = state.roster.styles.length;
-  $('#tab-squad-count').textContent = state.squads.squads.length;
   $('#tab-rotation-count').textContent = (state.rotations.rotations || []).length;
 
   const sp = state.account.startingSpBonus ?? 3;
@@ -232,11 +262,12 @@ function renderHeader() {
 function renderAccountModalFields() {
   $('#acc-power').value = state.account.totalCombatPower || 0;
   $('#acc-sp').value = state.account.startingSpBonus ?? 3;
-  $('#acc-sync-31c').value = state.account.squadSyncLevels?.['31C'] ?? 200;
+  $('#acc-sync-31c').value = state.account.squadSyncLevels?.['31C'] ?? 100;
   $('#acc-sync-31a').value = state.account.squadSyncLevels?.['31A'] ?? 0;
-  $('#acc-sync-30g').value = state.account.squadSyncLevels?.['30G'] ?? 0;
+  $('#acc-sync-30g').value = state.account.squadSyncLevels?.['30G'] ?? 100;
 }
 
+// ==================== ROSTER TAB ====================
 function initFilterChips() {
   $('#squad-chips').innerHTML = SQUADS.map((s) => {
     const val = s === '全部' ? '' : s;
@@ -261,7 +292,7 @@ function getFilteredStyles() {
 
   return state.roster.styles.filter((s) => {
     if (state.filterSquad && s.squad !== state.filterSquad) return false;
-    if (elem && !s.elements.includes(elem)) return false;
+    if (elem && !s.elements.includes(elem) && !(elem === '无' && s.elements.includes('無'))) return false;
     if (role && s.role !== role) return false;
     if (rarity && s.rarity !== rarity) return false;
     if (lbF === '4' && s.lb !== 4) return false;
@@ -291,7 +322,7 @@ function renderRoster() {
 
   const grid = $('#roster-grid');
   if (!list.length) {
-    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">没有匹配的风格</div>`;
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">没有匹配的战型</div>`;
     return;
   }
 
@@ -299,15 +330,16 @@ function renderRoster() {
     const rarityCls = s.rarity === '紫SS' ? 'rarity-purple' : 'rarity-gold';
     const badgeCls = s.rarity === '紫SS' ? 'purple' : 'gold';
     const roleShort = ROLE_SHORT[s.role] || s.role;
+    const weaponLabel = WEAPON_ZH[s.weapon] || s.weapon;
 
     const hasStats = s.stats && (s.stats.str || s.stats.dex || s.stats.int || s.stats.lck);
     const statParts = hasStats
       ? [
-          s.stats.str ? `力${s.stats.str}` : '',
-          s.stats.dex ? `灵${s.stats.dex}` : '',
-          s.stats.int ? `知${s.stats.int}` : '',
-          s.stats.lck ? `运${s.stats.lck}` : '',
-        ].filter(Boolean).join('/')
+          s.stats.str ? `力量${s.stats.str}` : '',
+          s.stats.dex ? `靈巧${s.stats.dex}` : '',
+          s.stats.int ? `智力${s.stats.int}` : '',
+          s.stats.lck ? `運氣${s.stats.lck}` : '',
+        ].filter(Boolean).join(' / ')
       : '';
     const masterPart = s.masterUnlocked === true
       ? `<span class="m-yes">Master✓</span>`
@@ -337,7 +369,7 @@ function renderRoster() {
         <div class="sc-body">
           <div class="sc-line1">
             <span class="sc-char">${escapeHtml(s.character)}</span>
-            <span class="sc-sub">${escapeHtml(s.squad === '司令部&联动' ? '联动' : s.squad)} · ${escapeHtml(s.weapon)}${escapeHtml(capTxt)}</span>
+            <span class="sc-sub">${escapeHtml(s.squad === '司令部&联动' ? '联动' : s.squad)} · ${escapeHtml(weaponLabel)}${escapeHtml(capTxt)}</span>
           </div>
           <div class="sc-style" title="${escapeHtml(s.styleName)}">${escapeHtml(s.styleName)}</div>
           ${microHtml}
@@ -351,7 +383,7 @@ function renderRoster() {
   }).join('');
 }
 
-// ==================== SQUADS ====================
+// ==================== REFERENCE SQUADS (MODAL ONLY, NO TOP TAB) ====================
 function syncDraftFromSelected() {
   const found = state.squads.squads.find((q) => q.id === state.selectedSquadId);
   if (!found) {
@@ -369,11 +401,25 @@ function syncDraftFromSelected() {
   }
 }
 
-function renderSquads() {
+function renderDispatchSquadOptions() {
+  const countEl = $('#inline-squad-count');
+  if (countEl) countEl.textContent = String((state.squads.squads || []).length);
+
+  const dispSel = $('#disp-squad');
+  if (!dispSel) return;
+  const prevVal = dispSel.value;
+  dispSel.innerHTML = `<option value="">自动最优配队</option>` +
+    (state.squads.squads || []).map((q) => `<option value="${escapeHtml(q.id)}">${escapeHtml(q.name)}</option>`).join('');
+  if (prevVal && state.squads.squads.some((q) => q.id === prevVal)) dispSel.value = prevVal;
+}
+
+function renderSquadManagerModal() {
   const byId = new Map(state.roster.styles.map((s) => [s.id, s]));
   const listEl = $('#squad-list');
+  if (!listEl) return;
+
   if (!state.squads.squads.length) {
-    listEl.innerHTML = `<div class="empty-state">暂无编队</div>`;
+    listEl.innerHTML = `<div class="empty-state" style="padding:20px 8px">暂无参考编队</div>`;
   } else {
     listEl.innerHTML = state.squads.squads.map((q) => {
       const active = q.id === state.selectedSquadId ? 'active' : '';
@@ -381,7 +427,7 @@ function renderSquads() {
         .map((m) => byId.get(m.styleId))
         .filter((st) => st && st.portrait)
         .slice(0, 6)
-        .map((st) => `<img class="squad-mini-av" src="${escapeHtml(st.portrait)}" alt="${escapeHtml(st.character)}" title="${escapeHtml(st.character)}" loading="lazy" />`)
+        .map((st) => `<img class="squad-mini-av" src="${escapeHtml(st.portrait)}" alt="${escapeHtml(st.character)}" title="${escapeHtml(st.character)}《${escapeHtml(st.styleName)}》" loading="lazy" />`)
         .join('');
       return `
         <div class="squad-item ${active}" data-squad-id="${escapeHtml(q.id)}">
@@ -389,27 +435,21 @@ function renderSquads() {
           ${avatars ? `<div class="squad-mini-avatars">${avatars}</div>` : ''}
           <div class="squad-item-sub">
             <span>${escapeHtml(q.tag || '通用')}</span>
-            <span>${q.updatedBy === 'agent' ? 'AI' : '我'}</span>
+            <span>${q.updatedBy === 'agent' ? 'AI' : '手动'}</span>
           </div>
         </div>
       `;
     }).join('');
   }
 
-  const dispSel = $('#disp-squad');
-  const prevVal = dispSel.value;
-  dispSel.innerHTML = `<option value="">自动最优配队</option>` +
-    state.squads.squads.map((q) => `<option value="${escapeHtml(q.id)}">${escapeHtml(q.name)}</option>`).join('');
-  if (prevVal && state.squads.squads.some((q) => q.id === prevVal)) dispSel.value = prevVal;
-
   if (!state.draftSquad) {
     $('#squad-empty').classList.remove('hidden');
-    $('#squad-view').classList.add('hidden');
     $('#squad-editor').classList.add('hidden');
     return;
   }
 
   $('#squad-empty').classList.add('hidden');
+  $('#squad-editor').classList.remove('hidden');
 
   const sq = state.draftSquad;
   const chosen = sq.members.map((m) => byId.get(m.styleId)).filter(Boolean);
@@ -417,111 +457,16 @@ function renderSquads() {
   const chars = chosen.map((s) => s.character);
   const dupChars = chars.filter((c, i) => chars.indexOf(c) !== i);
 
-  const okIco = `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-  const warnIco = `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`;
-  const editIco = `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
-  const arrowIco = `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>`;
-  const inheritIco = `<svg class="ui-ico" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"></path></svg>`;
-
-  const validationHtml = [
-    `<span class="val-item ${chosen.length === 6 ? 'ok' : ''}">${chosen.length === 6 ? okIco : ''}${chosen.length}/6 人</span>`,
-    admirals.length > 1 ? `<span class="val-item warn">${warnIco}提督超限 (${admirals.length})</span>` : '',
-    dupChars.length ? `<span class="val-item warn">${warnIco}重复：${escapeHtml([...new Set(dupChars)].join('、'))}</span>` : '',
-  ].filter(Boolean).join('');
-
-  if (!state.squadEditMode) {
-    $('#squad-view').classList.remove('hidden');
-    $('#squad-editor').classList.add('hidden');
-
-    const renderViewCard = (m, idx) => {
-      const s = byId.get(m.styleId);
-      if (!s) return `<div class="sq-view-card is-empty">槽位 ${idx + 1} · 未选择</div>`;
-      const elemBadges = (s.elements || []).map((e) => renderElemBadge(e, false)).join('');
-      const roleShort = ROLE_SHORT[s.role] || s.role;
-      const capTxt = s.estimatedStats?.levelCap ? `Lv.${s.estimatedStats.levelCap}` : '';
-      const skillTokens = String(m.inheritedSkills || '')
-        .split(/\s*[\/、；;]\s*/)
-        .map((t) => t.trim())
-        .filter(Boolean);
-      const skillsHtml = skillTokens.length
-        ? `<div class="sq-skill-chips">${skillTokens.map((t) => `<span class="sq-skill-chip">${inheritIco}<span>${escapeHtml(t)}</span></span>`).join('')}</div>`
-        : '';
-      const noteHtml = m.roleNote
-        ? `<div class="sq-role-note">${escapeHtml(m.roleNote)}</div>`
-        : '';
-
-      return `
-        <div class="sq-view-card">
-          <div class="sq-vc-top">
-            ${s.portrait ? `<img class="sq-vc-thumb" src="${escapeHtml(s.portrait)}" alt="${escapeHtml(s.character)}" loading="lazy" />` : `<div class="slot-thumb-empty">${idx + 1}</div>`}
-            <div class="sq-vc-info">
-              <div class="sq-vc-name-row">
-                <span class="sq-vc-char">${escapeHtml(s.character)}</span>
-                ${elemBadges}
-                <span class="sq-vc-role">${escapeHtml(roleShort)}</span>
-              </div>
-              <div class="sq-vc-sub">
-                ${renderLbPips(s.lb)}
-                <span class="mono">LB${s.lb}${capTxt ? ` · ${capTxt}` : ''}</span>
-              </div>
-            </div>
-          </div>
-          <div class="sq-vc-style">${escapeHtml(s.styleName)}</div>
-          ${skillsHtml}
-          ${noteHtml}
-        </div>
-      `;
-    };
-
-    const tacticsLabel = sq.tacticsType === 'squad_sync' ? '部队同步'
-      : sq.tacticsType === 'elemental_transcendence' ? '属性超越' : '';
-    const tacticsTxt = [tacticsLabel, sq.tacticsValue].filter(Boolean).join(' · ');
-
-    $('#squad-view').innerHTML = `
-      <div class="squad-view-header">
-        <div style="min-width:0;flex:1">
-          <h2 class="squad-view-title">${escapeHtml(sq.name || '未命名编队')}</h2>
-          <div class="squad-view-meta">
-            ${sq.tag ? `<span class="phase-kpi-chip">${escapeHtml(sq.tag)}</span>` : ''}
-            ${tacticsTxt ? `<span class="phase-kpi-chip is-tactics">${escapeHtml(tacticsTxt)}</span>` : ''}
-            ${validationHtml}
-          </div>
-        </div>
-        <div class="squad-view-actions">
-          <button class="btn btn-ghost btn-sm" data-action="enter-squad-edit">${editIco}<span>编辑</span></button>
-          <button class="btn btn-accent btn-sm" data-action="dispatch-current-squad">${arrowIco}<span>去排轴</span></button>
-        </div>
-      </div>
-
-      <div class="squad-section-label">前排 · 1–3 号位</div>
-      <div class="squad-showcase-grid">
-        ${sq.members.slice(0, 3).map((m, i) => renderViewCard(m, i)).join('')}
-      </div>
-
-      <div class="squad-section-label">后排 · 4–6 号位</div>
-      <div class="squad-showcase-grid">
-        ${sq.members.slice(3, 6).map((m, i) => renderViewCard(m, i + 3)).join('')}
-      </div>
-
-      ${sq.notes ? `
-        <div class="sq-notes-box">
-          <div class="sq-notes-label">编队备注与机制说明</div>
-          <div class="sq-notes-text">${escapeHtml(sq.notes)}</div>
-        </div>
-      ` : ''}
-    `;
-    return;
-  }
-
-  $('#squad-view').classList.add('hidden');
-  $('#squad-editor').classList.remove('hidden');
-
   $('#sq-name').value = sq.name || '';
   $('#sq-tag').value = sq.tag || '通用';
   $('#sq-tactics-type').value = sq.tacticsType || 'elemental_transcendence';
   $('#sq-tactics-value').value = sq.tacticsValue || '';
   $('#sq-notes').value = sq.notes || '';
-  $('#sq-validation').innerHTML = validationHtml;
+  $('#sq-validation').innerHTML = [
+    `<span class="val-item ${chosen.length === 6 ? 'ok' : ''}">${chosen.length}/6 人</span>`,
+    admirals.length > 1 ? `<span class="val-item warn">提督超限 (${admirals.length})</span>` : '',
+    dupChars.length ? `<span class="val-item warn">重复角色：${escapeHtml([...new Set(dupChars)].join('、'))}</span>` : '',
+  ].filter(Boolean).join('');
 
   const swapIco = `<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 2 21 6 17 10"></polyline><path d="M3 6h18"></path><polyline points="7 22 3 18 7 14"></polyline><path d="M21 18H3"></path></svg>`;
   const plusIco = `<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
@@ -536,7 +481,7 @@ function renderSquads() {
         <div class="slot-char-row">
           <span class="slot-char">${escapeHtml(s.character)}</span>
           <span class="slot-lb">LB${s.lb}</span>
-          <span class="slot-pos">${idx < 3 ? '前' : '后'}</span>
+          <span class="slot-pos">${idx < 3 ? '前排' : '后排'}</span>
         </div>
         <div class="slot-style" title="${escapeHtml(s.styleName)}">${escapeHtml(s.styleName)}</div>
       `
@@ -547,15 +492,15 @@ function renderSquads() {
         <div class="slot-top">
           ${thumb}
           <div class="slot-info">${info}</div>
-          <button class="icon-action-btn" data-action="pick-slot" data-idx="${idx}" title="${s ? '更换风格' : '选择风格'}" aria-label="${s ? '更换风格' : '选择风格'}">${s ? swapIco : plusIco}</button>
+          <button class="icon-action-btn" data-action="pick-slot" data-idx="${idx}" title="${s ? '更换战型' : '选择战型'}" type="button">${s ? swapIco : plusIco}</button>
         </div>
         <div class="slot-inputs">
           <div>
-            <div class="slot-field-label">继承技 / 宝珠</div>
+            <div class="slot-field-label">继承技 / 宝玉</div>
             <textarea class="slot-textarea" rows="2" data-slot-field="inheritedSkills" data-idx="${idx}" placeholder="选填，用 / 分隔">${escapeHtml(m.inheritedSkills || '')}</textarea>
           </div>
           <div>
-            <div class="slot-field-label">职能说明</div>
+            <div class="slot-field-label">职能与面板说明</div>
             <textarea class="slot-textarea" rows="2" data-slot-field="roleNote" data-idx="${idx}" placeholder="角色定位与关键阈值">${escapeHtml(m.roleNote || '')}</textarea>
           </div>
         </div>
@@ -564,19 +509,12 @@ function renderSquads() {
   }).join('');
 }
 
-// ==================== BATTLES & DISPATCH ====================
-function formatTime(iso) {
-  if (!iso) return '尚未同步';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-}
-
-const MODE_ICONS = {
-  score_attack: `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"></path><path d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"></path></svg>`,
-  astrarium: `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 14.9 8.6 22 9.3 16.6 14 18.2 21 12 17.3 5.8 21 7.4 14 2 9.3 9.1 8.6 12 2"></polygon></svg>`,
-  anachronies_ex: `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 12 12 17 22 12"></polyline><polyline points="2 17 12 22 22 17"></polyline></svg>`,
-  encounter: `<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"></polyline><line x1="13" y1="19" x2="19" y2="13"></line><line x1="16" y1="16" x2="20" y2="20"></line></svg>`,
+// ==================== BATTLES & DISPATCH TAB ====================
+const MODE_LABELS_ZH = {
+  score_attack: '积分挑战',
+  astrarium: '恒星战',
+  anachronies_ex: '异时层 EX',
+  encounter: '遭遇战',
 };
 
 function renderBattles() {
@@ -587,13 +525,13 @@ function renderBattles() {
     if (!m) return '';
     const active = key === state.selectedModeKey ? 'active' : '';
     const hasCache = m.current ? 'ok' : '';
-    return `<button class="mode-btn ${active}" data-mode="${key}">${MODE_ICONS[key] || ''}<span class="cache-dot ${hasCache}"></span><span>${escapeHtml(m.label)}</span></button>`;
+    return `<button class="mode-btn ${active}" data-mode="${key}">${MODE_ICONS[key] || ''}<span class="cache-dot ${hasCache}"></span><span>${escapeHtml(MODE_LABELS_ZH[key] || m.label)}</span></button>`;
   }).join('');
 
   const mode = modes[state.selectedModeKey];
   if (!mode) return;
 
-  $('#bt-title').textContent = mode.label;
+  $('#bt-title').textContent = MODE_LABELS_ZH[state.selectedModeKey] || mode.label;
   $('#bt-sync-meta').textContent = `上次同步 ${formatTime(mode.lastSyncedAt)}`;
   $('#bt-json-text').value = JSON.stringify(mode.current, null, 2);
   const srcLink = $('#bt-source-link');
@@ -601,7 +539,7 @@ function renderBattles() {
 
   const btContent = $('#bt-content');
   if (!mode.current) {
-    btContent.innerHTML = `<div class="empty-state">尚未缓存【${escapeHtml(mode.label)}】数据。<br/>点击右上角同步图标，或直接在右侧发起排轴。</div>`;
+    btContent.innerHTML = `<div class="empty-state">尚未缓存【${escapeHtml(MODE_LABELS_ZH[state.selectedModeKey] || mode.label)}】数据。<br/>点击右上角同步按钮，或直接在右侧发起排轴。</div>`;
   } else {
     const c = mode.current;
     const metaParts = [];
@@ -621,10 +559,7 @@ function renderBattles() {
       return `${prefix} DP ${st.dp?.toLocaleString?.() ?? st.dp} / HP ${st.hp?.toLocaleString?.() ?? st.hp} / B${st.border}${st.maxDr ? ` / DR上限${st.maxDr}` : ''}`;
     };
     const enemiesHtml = (c.enemies || []).map((en) => {
-      const statStr = [
-        fmtEnemyStat('普通', en.normalStats),
-        fmtEnemyStat('EX', en.exStats),
-      ].filter(Boolean);
+      const statStr = [fmtEnemyStat('普通', en.normalStats), fmtEnemyStat('EX', en.exStats)].filter(Boolean);
       return `
         <div class="enemy-box">
           <strong>${escapeHtml(en.name)}</strong><br/>
@@ -667,11 +602,11 @@ function renderBattles() {
       if (state.selectedModeKey === 'score_attack') {
         short = d.mode === 'EX'
           ? `EX · 规则 ${String(d.rule || '').split(' ')[0]}`
-          : `${d.mode || ''} Lv.${d.level || ''}${d.rule && d.rule !== '无' ? ` · ${String(d.rule).split(' ')[0]}` : ''}`.trim();
+          : `${d.mode || ''} Lv.${d.level || ''}${d.rule && d.rule !== '无' && d.rule !== '無' ? ` · ${String(d.rule).split(' ')[0]}` : ''}`.trim();
       } else if (state.selectedModeKey === 'astrarium') {
         short = d.mode === 'Satellite' ? '卫星战 1～4' : d.level === 'X' ? 'Lv.X 基础' : String(d.level || d.label);
       } else if (state.selectedModeKey === 'anachronies_ex') {
-        short = String(d.label || '').split('（')[0].replace(/^(当期|最新)\s*/, '');
+        short = String(d.label || '').split('（')[0].replace(/^(当期|當期|最新)\s*/, '');
       } else {
         short = `${d.mode || ''} ${d.level || ''}`.trim();
       }
@@ -686,7 +621,7 @@ function renderBattles() {
           sel.dp ? { k: 'DP', v: sel.dp } : null,
           sel.hp ? { k: 'HP', v: sel.hp } : null,
           sel.border != null ? { k: 'Border', v: String(sel.border) } : null,
-          sel.rule && sel.rule !== '无' ? { k: '规则', v: String(sel.rule).split(' ')[0] } : null,
+          sel.rule && sel.rule !== '无' && sel.rule !== '無' ? { k: '规则', v: String(sel.rule).split(' ')[0] } : null,
         ].filter(Boolean);
         if (tiles.length) {
           kpiEl.innerHTML = tiles.map((t) => `<div class="kpi-tile"><div class="kpi-label">${escapeHtml(t.k)}</div><div class="kpi-val">${escapeHtml(t.v)}</div></div>`).join('');
@@ -703,7 +638,6 @@ function renderBattles() {
     }
   }
 
-  // Quick links to synced rotations for current mode
   const linkedEl = $('#bt-linked-rotations');
   if (linkedEl) {
     const matches = (state.rotations.rotations || []).filter((r) => r.modeKey === state.selectedModeKey);
@@ -713,7 +647,7 @@ function renderBattles() {
     } else {
       linkedEl.classList.remove('hidden');
       linkedEl.innerHTML = `
-        <div class="linked-rot-label">已同步表格轴（点击直达）：</div>
+        <div class="linked-rot-label">已同步行动轴（点击直达）：</div>
         <div class="linked-rot-list">
           ${matches.map((r) => `<button class="linked-rot-btn" data-jump-rot="${escapeHtml(r.id)}">${escapeHtml(r.title)}</button>`).join('')}
         </div>
@@ -722,26 +656,21 @@ function renderBattles() {
   }
 }
 
-// ==================== ROTATION TABLES ====================
+// ==================== ROTATION TABLES (CENTERPIECE WITH ON-PAGE STATS & EQUIPMENT) ====================
 function persistChecks() {
-  try {
-    localStorage.setItem('hbr_rot_checks_v1', JSON.stringify(state.checkedRows));
-  } catch { /* ignore storage quota errors */ }
+  try { localStorage.setItem('hbr_rot_checks_v1', JSON.stringify(state.checkedRows)); } catch { /* ignore */ }
 }
 
-function findStyleForSlot(slot, phaseSquad) {
+function findStyleForSlot(slot, phaseLoadouts) {
   if (!slot) return null;
   const styles = state.roster.styles || [];
   if (slot.styleId) {
     const exact = styles.find((s) => s.id === slot.styleId);
     if (exact) return exact;
   }
-  if (phaseSquad && slot.char) {
-    const byId = new Map(styles.map((s) => [s.id, s]));
-    for (const m of phaseSquad.members || []) {
-      const s = byId.get(m.styleId);
-      if (s && (s.character === slot.char || s.character.includes(slot.char))) return s;
-    }
+  if (phaseLoadouts && slot.char) {
+    const hit = phaseLoadouts.find((ld) => ld.character === slot.char || ld.character?.includes(slot.char));
+    if (hit) return styles.find((s) => s.id === hit.styleId) || hit;
   }
   if (slot.char) {
     return styles.find((s) => s.character === slot.char || s.character.includes(slot.char)) || null;
@@ -750,24 +679,24 @@ function findStyleForSlot(slot, phaseSquad) {
 }
 
 function isBasicAction(action) {
-  return /^(普攻|眩晕待机|待机)/.test(String(action || '').trim());
+  return /^(普攻|眩晕待机|眩暈待機|待机|待機)/.test(String(action || '').trim());
 }
 
 function cleanActionForDisplay(action) {
   return String(action || '')
-    .replace(/\s*[（(][^）)]*(?:满费|真\s*0\s*SP|半费|最稳|最后一次|普攻|DP|SP|必放)[^）)]*[）)]/gi, '')
+    .replace(/\s*[（(][^）)]*(?:满费|滿費|真\s*0\s*SP|半费|半費|最稳|最穩|最后一次|最後一次|普攻|DP|SP|必放)[^）)]*[）)]/gi, '')
     .trim();
 }
 
 function formatCleanTurnLabel(turn, badge) {
   const raw = String(turn || '').trim();
-  const isAccent = badge === 'od' || badge === 'interrupt' || badge === 'break' || badge === 'kill' || /追加|OD/i.test(raw);
+  const isAccent = badge === 'od' || badge === 'interrupt' || badge === 'break' || badge === 'kill' || badge === 'burst' || /追加|OD/i.test(raw);
   return { text: raw, isAccent };
 }
 
 function extractEditorialCallout(r) {
-  const skipRe = /^(?:\d+\s*[雷火冰光闇].*开局|保持\s*\[|山脇自追加回合|山脇获自追加回合|继续\s*OD|破盾触发|总\s*HP|完成后立即|全额满费|无需\s*T\d|敌\s*T\d+\s*Extinction|吹雪先于|绝不连发)/i;
-  const triggerRe = /(0T\s*[^\s]+|抢按|插入\s*OD|前置\s*OD|后置\s*OD|抗炮|换非|退后卫|维持\s*\[|严格按左→右|必放|必按)/i;
+  const skipRe = /^(?:\d+\s*[雷火冰光闇].*开局|\d+\s*[雷火冰光闇].*開局|保持\s*\[|山脇自追加回合|山脇获自追加回合|继续\s*OD|破盾触发|总\s*HP|完成后立即|全额满费|无需\s*T\d|敌\s*T\d+\s*Extinction|吹雪先于|绝不连发)/i;
+  const triggerRe = /(0T\s*[^\s]+|抢按|搶按|插入\s*OD|前置\s*OD|后置\s*OD|後置\s*OD|抗炮|换非|退后卫|退後衛|维持\s*\[|严格按左→右|必放|必按|ET:|小玉合奏)/i;
 
   const lines = `${r.zeroTurn || ''}\n${r.extraTurn || ''}`
     .split('\n')
@@ -780,38 +709,38 @@ function extractEditorialCallout(r) {
     const cleaned = line
       .replace(/^先按\s*/, '')
       .replace(/^开\s*/, '')
-      .replace(/（[^）]{14,}）/g, '')
-      .replace(/\([^)]{14,}\)/g, '')
+      .replace(/（[^）]{18,}）/g, '')
+      .replace(/\([^)]{18,}\)/g, '')
       .trim();
     if (!cleaned) continue;
-    return cleaned.length > 56 ? `${cleaned.slice(0, 55)}…` : cleaned;
+    return cleaned.length > 72 ? `${cleaned.slice(0, 71)}…` : cleaned;
   }
   return '';
 }
 
-function resolveTargetInfo(slot, phaseSquad) {
+function resolveTargetInfo(slot, phaseLoadouts) {
   if (!slot) return null;
   let targetName = String(slot.target || '').trim();
   const styles = state.roster.styles || [];
-  const squadStyles = (() => {
-    if (!phaseSquad?.members) return [];
-    const byId = new Map(styles.map((s) => [s.id, s]));
-    return phaseSquad.members.map((m) => byId.get(m.styleId)).filter(Boolean);
-  })();
+  const candidates = (phaseLoadouts || []).map((ld) => ({
+    character: ld.character,
+    portrait: ld.portrait || styles.find((s) => s.id === ld.styleId)?.portrait || null,
+  }));
 
   if (!targetName) {
     const src = `${slot.action || ''}\n${slot.note || ''}`;
     const patterns = [
       /目标(?:前卫|选)?\s*([^\s→：:（(，,·+]+)/,
+      /目標(?:前衛|選)?\s*([^\s→：:（(，,·+]+)/,
       /给(?:前卫)?\s*([^\s+（(，,·→]+?)(?=\s*(?:\+|挂|叠|凑|续|$))/,
-      /挂([^\s+（(，,·→]+?)しもべ/,
+      /給(?:前衛)?\s*([^\s+（(，,·→]+?)(?=\s*(?:\+|掛|疊|湊|續|$))/,
       /->\s*([^\s+）)]+?)(?=\s*(?:\+|SP|$))/,
     ];
     for (const re of patterns) {
       const m = src.match(re);
       if (m && m[1]) {
         const cand = m[1].trim();
-        const hit = squadStyles.find((s) => s.character === cand || s.character.includes(cand));
+        const hit = candidates.find((c) => c.character === cand || c.character?.includes(cand));
         if (hit) {
           targetName = hit.character;
           break;
@@ -821,12 +750,12 @@ function resolveTargetInfo(slot, phaseSquad) {
   }
   if (!targetName) return null;
 
-  const st = squadStyles.find((s) => s.character === targetName || s.character.includes(targetName))
+  const hit = candidates.find((c) => c.character === targetName || c.character?.includes(targetName))
     || styles.find((s) => s.character === targetName || s.character.includes(targetName))
     || null;
   return {
-    label: st ? st.character : targetName,
-    portrait: st?.portrait || null,
+    label: hit ? hit.character : targetName,
+    portrait: hit?.portrait || null,
   };
 }
 
@@ -838,26 +767,38 @@ function renderTargetChip(targetInfo) {
   return `<span class="rot-target-chip" title="目标：${escapeHtml(targetInfo.label)}"><span class="rot-target-arrow">→</span>${av}<span>${escapeHtml(targetInfo.label)}</span></span>`;
 }
 
-function renderSlotCell(slot, phaseSquad, isFull) {
+function renderSlotCell(slot, phaseLoadouts, isFull) {
   if (!slot) return `<td class="slot-cell slot-empty"><span class="slot-dash">—</span></td>`;
-  const st = findStyleForSlot(slot, phaseSquad);
+  const st = findStyleForSlot(slot, phaseLoadouts);
   const charLabel = slot.char || st?.character || '';
+  const styleName = slot.styleName || st?.styleName || '';
   const rawAction = String(slot.action || '');
   const basic = isBasicAction(rawAction);
-  const targetInfo = basic ? null : resolveTargetInfo(slot, phaseSquad);
+  const targetInfo = basic ? null : resolveTargetInfo(slot, phaseLoadouts);
 
   const avatar = st?.portrait
     ? `<img class="rot-avatar" src="${escapeHtml(st.portrait)}" alt="${escapeHtml(charLabel)}" loading="lazy" />`
     : `<div class="rot-avatar rot-avatar-fb">${escapeHtml((charLabel || '?').slice(0, 1))}</div>`;
 
-  const tipParts = [charLabel, rawAction, targetInfo ? `目标:${targetInfo.label}` : '', slot.cost, slot.note].filter(Boolean).join(' · ');
+  const tipParts = [
+    styleName ? `${charLabel}《${styleName}》` : charLabel,
+    rawAction,
+    targetInfo ? `目标:${targetInfo.label}` : '',
+    slot.cost,
+    slot.note,
+  ].filter(Boolean).join(' · ');
+
+  const isFreeSkill = /^0\s*SP/i.test(String(slot.cost || '').trim());
 
   if (!isFull) {
     const cleanAct = cleanActionForDisplay(rawAction);
-    const primElem = st?.elements?.[0] || '无';
+    const primElem = st?.elements?.[0] || '無';
+    const costBadge = !basic && slot.cost
+      ? `<span class="rot-cost-mini ${isFreeSkill ? 'is-free' : ''}">${escapeHtml(slot.cost)}</span>`
+      : '';
     const actHtml = basic
       ? `<span class="rot-act-clean">${escapeHtml(cleanAct)}</span>`
-      : `<span class="rot-act-group"><span class="rot-act-skill"><span class="elem-dot ${getElemCls(primElem)}"></span><span>${escapeHtml(cleanAct)}</span></span>${renderTargetChip(targetInfo)}</span>`;
+      : `<span class="rot-act-group"><span class="rot-act-skill"><span class="elem-dot ${getElemCls(primElem)}"></span><span>${escapeHtml(cleanAct)}</span>${costBadge}</span>${renderTargetChip(targetInfo)}</span>`;
     return `
       <td class="slot-cell ${basic ? 'is-basic' : 'is-skill'}" title="${escapeHtml(tipParts)}">
         <div class="rot-cell-clean">
@@ -869,7 +810,6 @@ function renderSlotCell(slot, phaseSquad, isFull) {
     `;
   }
 
-  const isFreeSkill = /^0\s*SP$/i.test(String(slot.cost || '').trim());
   const costHtml = slot.cost && !basic
     ? `<span class="rot-cost-inline ${isFreeSkill ? 'is-free' : ''}">${escapeHtml(slot.cost)}</span>`
     : '';
@@ -881,7 +821,7 @@ function renderSlotCell(slot, phaseSquad, isFull) {
         ${avatar}
         <div class="rot-cell-full-body">
           <div class="rot-action-full">${escapeHtml(rawAction)}${costHtml}${renderTargetChip(targetInfo)}</div>
-          <div class="rot-char-full">${escapeHtml(charLabel)}</div>
+          <div class="rot-char-full">${escapeHtml(charLabel)}${styleName ? ` · ${escapeHtml(styleName)}` : ''}</div>
           ${noteHtml}
         </div>
       </div>
@@ -889,11 +829,331 @@ function renderSlotCell(slot, phaseSquad, isFull) {
   `;
 }
 
+/**
+ * Defensive fallback in case a phase lacks server-generated `_view` (keeps 100% compatibility).
+ */
+function getPhaseView(phase) {
+  if (phase._view) return phase._view;
+  const byId = new Map((state.roster.styles || []).map((s) => [s.id, s]));
+  const sq = phase.squadId ? (state.squads.squads || []).find((q) => q.id === phase.squadId) : null;
+  const loadouts = (sq?.members || []).map((m, idx) => {
+    const s = byId.get(m.styleId);
+    return {
+      slot: m.slot || idx + 1,
+      position: (m.slot || idx + 1) <= 3 ? 'front' : 'back',
+      styleId: m.styleId,
+      character: s?.character || '',
+      styleName: s?.styleName || '',
+      portrait: s?.portrait || null,
+      lb: s?.lb ?? null,
+      rarity: s?.rarity || '',
+      role: s?.role || '',
+      elements: s?.elements || [],
+      rosterStats: s?.stats || null,
+      estimatedStats: s?.estimatedStats || null,
+      support: null,
+      sockets: '',
+      statReq: '',
+      equipment: [],
+      passives: [],
+      skills: (m.inheritedSkills ? m.inheritedSkills.split(/\s*[/、]\s*/).filter(Boolean).map((n) => ({ name: n, kind: 'inherited' })) : []),
+      notes: m.roleNote ? [m.roleNote] : [],
+    };
+  }).filter((ld) => ld.character);
+
+  return {
+    panelRequirements: {
+      source: phase.borderNote ? 'raw' : 'empty',
+      baseBorder: null,
+      effectiveBorder: null,
+      borderFormula: '',
+      summary: '',
+      items: [],
+      upgradeHints: [],
+      rawText: phase.borderNote || '',
+    },
+    loadouts,
+    generalGearNotes: phase.gearNotes || [],
+    squadName: sq?.name || '',
+  };
+}
+
+function renderPanelRequirementsSection(pr) {
+  if (!pr) return '';
+  const hasContent = Boolean(pr.baseBorder || pr.effectiveBorder || pr.borderFormula || (pr.items || []).length || (pr.upgradeHints || []).length || pr.rawText);
+  if (!hasContent) return '';
+
+  const statIco = `<svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 20V10"></path><path d="M12 20V4"></path><path d="M6 20v-6"></path></svg>`;
+
+  const borderBadges = [];
+  if (pr.baseBorder != null) {
+    borderBadges.push(`<span class="border-pill">基础 Border ${escapeHtml(pr.baseBorder)}</span>`);
+  }
+  if (pr.baseBorder != null && pr.effectiveBorder != null && pr.effectiveBorder !== pr.baseBorder) {
+    borderBadges.push(`<span class="border-arrow">→</span>`);
+  }
+  if (pr.effectiveBorder != null) {
+    borderBadges.push(`<span class="border-pill is-eff">有效 Border ${escapeHtml(pr.effectiveBorder)}</span>`);
+  }
+
+  const borderBarHtml = (borderBadges.length || pr.borderFormula)
+    ? `
+      <div class="border-bar">
+        ${borderBadges.length ? `<div class="border-badges">${borderBadges.join('')}</div>` : ''}
+        ${pr.borderFormula ? `<div class="border-formula-text">${escapeHtml(pr.borderFormula)}</div>` : ''}
+      </div>
+    `
+    : '';
+
+  const statusMeta = {
+    pass: { cls: 'pass', label: '已达标' },
+    upgrade: { cls: 'upgrade', label: '建议强化' },
+    floor: { cls: 'floor', label: '下限验算' },
+  };
+
+  let bodyHtml = '';
+  if ((pr.items || []).length) {
+    bodyHtml = `
+      <div class="stat-req-grid">
+        ${pr.items.map((it) => {
+          const st = statusMeta[it.status] || statusMeta.pass;
+          const avList = (it.portraits && it.portraits.length)
+            ? it.portraits.slice(0, 3).map((p) => `<img class="stat-req-av" src="${escapeHtml(p.portrait)}" alt="${escapeHtml(p.character)}" loading="lazy" />`).join('')
+            : (it.portrait ? `<img class="stat-req-av" src="${escapeHtml(it.portrait)}" alt="${escapeHtml(it.character)}" loading="lazy" />` : '');
+          return `
+            <div class="stat-req-card status-${st.cls}">
+              <div class="stat-req-top">
+                <div class="stat-req-who">
+                  ${avList ? `<div class="stat-req-avs">${avList}</div>` : ''}
+                  <span class="stat-req-name">${escapeHtml(it.character || '属性要求')}</span>
+                  ${it.lb != null ? `<span class="stat-req-role mono">LB${it.lb}</span>` : ''}
+                  ${it.roleTag ? `<span class="stat-req-role">${escapeHtml(it.roleTag)}</span>` : ''}
+                </div>
+                <span class="req-status-pill ${st.cls}">${st.label}</span>
+              </div>
+              ${it.requirement ? `<div class="stat-req-metric">${escapeHtml(it.requirement)}</div>` : ''}
+              ${it.detail ? `<div class="stat-req-detail">${escapeHtml(it.detail)}</div>` : ''}
+              ${it.upgradeHint ? `<div class="stat-req-detail" style="color:var(--warning)">${escapeHtml(it.upgradeHint)}</div>` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else if (pr.rawText) {
+    bodyHtml = `<div class="stat-req-detail">${escapeHtml(pr.rawText)}</div>`;
+  }
+
+  const hintsHtml = (pr.upgradeHints || []).length
+    ? pr.upgradeHints.map((h) => `<div class="upgrade-hint-strip"><strong>进阶强化提示：</strong>${escapeHtml(h)}</div>`).join('')
+    : '';
+
+  return `
+    <div class="phase-section">
+      <div class="phase-section-head">
+        <div class="phase-section-title">${statIco}<span>属性面板要求</span></div>
+      </div>
+      <div class="panel-req-box">
+        ${borderBarHtml}
+        ${bodyHtml}
+        ${hintsHtml}
+      </div>
+    </div>
+  `;
+}
+
+function formatRosterStatFallback(ld) {
+  const s = ld.rosterStats;
+  if (s && (s.str || s.dex || s.int || s.lck)) {
+    const parts = [
+      s.str ? `力量 ${s.str}` : '',
+      s.dex ? `靈巧 ${s.dex}` : '',
+      s.int ? `智力 ${s.int}` : '',
+      s.lck ? `運氣 ${s.lck}` : '',
+    ].filter(Boolean);
+    return `实测 ${parts.join(' / ')}`;
+  }
+  const e = ld.estimatedStats;
+  if (e && e.levelCap) {
+    return `估算 Lv.${e.levelCap} · 力量${e.str} / 靈巧${e.dex} / 智力${e.int} / 運氣${e.lck}`;
+  }
+  return '';
+}
+
+function renderLoadoutsSection(view, phaseIdKey) {
+  const loadouts = view.loadouts || [];
+  const generalNotes = view.generalGearNotes || [];
+  if (!loadouts.length && !generalNotes.length) return '';
+
+  const isCollapsed = Boolean(state.collapsedLoadouts[phaseIdKey]);
+  const shieldIco = `<svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`;
+
+  const cardsHtml = loadouts.map((ld) => {
+    const rarityCls = ld.rarity === '紫SS' ? 'rarity-purple' : ld.rarity === '金SS' ? 'rarity-gold' : '';
+    const roleShort = ROLE_SHORT[ld.role] || ld.role || '';
+    const elemBadges = (ld.elements || []).map((e) => renderElemBadge(e, false)).join('');
+    const isFront = ld.slot <= 3;
+
+    // ===== Section 1: 角色作用 (strictly combat role & mechanism, zero gear/support/sockets) =====
+    const roleSummaryList = Array.isArray(ld.roleSummary) ? ld.roleSummary.filter(Boolean) : [];
+    const roleBlockHtml = (ld.roleTag || roleSummaryList.length)
+      ? `
+        <div class="ld-section ld-section-role">
+          <div class="ld-sec-head">
+            <span class="ld-sec-title">角色作用</span>
+            ${ld.roleTag ? `<span class="ld-role-tag">${escapeHtml(ld.roleTag)}</span>` : ''}
+          </div>
+          ${roleSummaryList.length ? `<div class="ld-role-text">${roleSummaryList.map((t) => escapeHtml(t)).join(' · ')}</div>` : ''}
+        </div>
+      `
+      : '';
+
+    // ===== Section 2: 配装要求 (support, sockets, panel stats, equipment, skills/passives, gear hints) =====
+    let supportHtml = '';
+    if (ld.support) {
+      const supText = ld.support.character
+        ? `${ld.support.character}${ld.support.styleName ? `《${ld.support.styleName}》` : ''}`
+        : (ld.support.label || '');
+      const supAv = ld.support.portrait
+        ? `<img class="ld-sup-av" src="${escapeHtml(ld.support.portrait)}" alt="" loading="lazy" />`
+        : '';
+      supportHtml = `
+        <div class="ld-meta-line">
+          <span class="ld-meta-label">支援</span>
+          ${supAv}
+          <span class="ld-sup-name">${escapeHtml(supText)}</span>
+        </div>
+      `;
+    }
+
+    const statText = ld.statReq || formatRosterStatFallback(ld);
+    const statSocketHtml = (statText || ld.sockets)
+      ? `
+        <div class="ld-meta-line">
+          <span class="ld-meta-label">面板</span>
+          ${ld.sockets ? `<span class="ld-socket-pill">${escapeHtml(ld.sockets)}</span>` : ''}
+          ${statText ? `<span class="ld-stat-text">${escapeHtml(statText)}</span>` : ''}
+        </div>
+      `
+      : '';
+
+    const metaStripHtml = (supportHtml || statSocketHtml)
+      ? `<div class="ld-meta-strip">${supportHtml}${statSocketHtml}</div>`
+      : '';
+
+    const eqHtml = (ld.equipment || []).length
+      ? `
+        <div class="ld-subblock">
+          <div class="ld-block-label">装备配置</div>
+          <div class="ld-eq-list">
+            ${ld.equipment.map((eq) => `
+              <span class="eq-chip cat-${escapeHtml(eq.category || 'accessory')}" title="${escapeHtml(eq.code || eq.display)}">
+                <span class="eq-cat">${escapeHtml(eq.categoryLabel || '装备')}</span>
+                <span>${escapeHtml(eq.display || eq.name)}</span>
+              </span>
+            `).join('')}
+          </div>
+        </div>
+      `
+      : '';
+
+    const skillChips = [
+      ...(ld.passives || []).map((p) => `<span class="ld-skill-chip kind-passive"><span class="ld-skill-badge">被动</span><span>${escapeHtml(p)}</span></span>`),
+      ...(ld.skills || []).map((sk) => {
+        const badge = sk.kind === 'orb' ? '<span class="ld-skill-badge">宝玉</span>'
+          : sk.kind === 'inherited' ? '<span class="ld-skill-badge">继承</span>'
+            : '';
+        return `<span class="ld-skill-chip kind-${escapeHtml(sk.kind || 'native')}">${badge}<span>${escapeHtml(sk.name)}</span></span>`;
+      }),
+    ];
+    const skillsHtml = skillChips.length
+      ? `
+        <div class="ld-subblock">
+          <div class="ld-block-label">携带技能（繁中）</div>
+          <div class="ld-skills-list">${skillChips.join('')}</div>
+        </div>
+      `
+      : '';
+
+    const gearHintsList = Array.isArray(ld.gearHints) ? ld.gearHints : (Array.isArray(ld.notes) ? ld.notes : []);
+    const gearHintsHtml = gearHintsList.length
+      ? `<div class="ld-gear-hints">${gearHintsList.map((n) => escapeHtml(n)).join('；')}</div>`
+      : '';
+
+    const hasGearSection = Boolean(metaStripHtml || eqHtml || skillsHtml || gearHintsHtml);
+    const gearBlockHtml = hasGearSection
+      ? `
+        <div class="ld-section ld-section-gear">
+          <div class="ld-sec-head">
+            <span class="ld-sec-title">配装要求</span>
+          </div>
+          ${metaStripHtml}
+          ${eqHtml}
+          ${skillsHtml}
+          ${gearHintsHtml}
+        </div>
+      `
+      : '';
+
+    return `
+      <div class="loadout-card ${rarityCls}">
+        <div class="ld-head" ${ld.styleId ? `data-open-style="${escapeHtml(ld.styleId)}" title="点击查看或编辑战型面板"` : ''}>
+          <div class="ld-thumb-wrap">
+            ${ld.portrait ? `<img class="ld-thumb" src="${escapeHtml(ld.portrait)}" alt="${escapeHtml(ld.character)}" loading="lazy" />` : `<div class="slot-thumb-empty">${ld.slot}</div>`}
+            <span class="ld-slot-badge ${isFront ? 'is-front' : ''}">${isFront ? '前' : '后'}${ld.slot}</span>
+          </div>
+          <div class="ld-identity">
+            <div class="ld-name-row">
+              <span class="ld-char">${escapeHtml(ld.character)}</span>
+              ${elemBadges}
+              ${roleShort ? `<span class="ld-role">${escapeHtml(roleShort)}</span>` : ''}
+            </div>
+            <div class="ld-style-name" title="${escapeHtml(ld.styleName)}">${escapeHtml(ld.styleName || '—')}</div>
+            <div class="ld-lb-row">
+              ${ld.lb != null ? `${renderLbPips(ld.lb)}<span class="mono">LB${ld.lb}</span>` : ''}
+              ${ld.estimatedStats?.levelCap ? `<span class="mono">· Lv.${ld.estimatedStats.levelCap}</span>` : ''}
+            </div>
+          </div>
+        </div>
+        ${roleBlockHtml}
+        ${gearBlockHtml}
+      </div>
+    `;
+  }).join('');
+
+  const generalHtml = generalNotes.length
+    ? `
+      <div class="general-gear-box">
+        <div class="general-gear-title">重点机制与全队配装提示</div>
+        <ul class="general-gear-list">${generalNotes.map((g) => `<li>${escapeHtml(g)}</li>`).join('')}</ul>
+      </div>
+    `
+    : '';
+
+  return `
+    <div class="phase-section">
+      <div class="phase-section-head">
+        <div class="phase-section-title">
+          ${shieldIco}
+          <span>出战阵容与装备配置</span>
+          ${loadouts.length ? `<span class="phase-section-sub mono">${loadouts.length} 名战型</span>` : ''}
+        </div>
+        <button class="text-link-btn" data-toggle-loadouts="${escapeHtml(phaseIdKey)}" type="button">
+          ${isCollapsed ? '展开阵容与装备 ▾' : '收起装备 ▴'}
+        </button>
+      </div>
+      <div class="loadout-grid ${isCollapsed ? 'is-collapsed' : ''}">
+        ${cardsHtml}
+      </div>
+      ${isCollapsed ? '' : generalHtml}
+    </div>
+  `;
+}
+
 function rotationToMarkdown(rot) {
   const lines = [
     `# ${rot.title}`,
     '',
-    `- **模式**：${rot.modeLabel || rot.modeKey || '-'}｜**期数**：${rot.edition || '-'}｜**目标**：${rot.goal || '-'}`,
+    `- **模式**：${rot.modeLabel || MODE_LABELS_ZH[rot.modeKey] || rot.modeKey || '-'}｜**期数**：${rot.edition || '-'}｜**目标**：${rot.goal || '-'}`,
   ];
   if (rot.bonusNote) lines.push(`- **当期奖励**：${rot.bonusNote}`);
   if (rot.summary) lines.push(`- **总览**：${rot.summary}`);
@@ -905,45 +1165,79 @@ function rotationToMarkdown(rot) {
   };
 
   for (const ph of rot.phases || []) {
+    const view = getPhaseView(ph);
     lines.push('', `## ${ph.title}`, '');
     lines.push(`- **战术槽**：${ph.tactics || '-'}｜**OD 预算**：${ph.odBudget || '-'}`);
-    if (ph.borderNote) lines.push(`- **Border 校验**：${ph.borderNote}`);
-    if (ph.auditSummary) lines.push(`- **校验结论**：${ph.auditSummary}`);
-    lines.push('', '| 回合 | 1号位（左） | 2号位（中） | 3号位（右） | 0T / 追加回合 | OD / DR / 护盾 | SP 账本 | 敌方动向 |');
+    const pr = view.panelRequirements;
+    if (pr && (pr.baseBorder || pr.effectiveBorder || pr.rawText)) {
+      lines.push(`- **属性面板要求**：${pr.rawText || pr.borderFormula || ''}`);
+      for (const it of pr.items || []) {
+        lines.push(`  - ${it.character}${it.roleTag ? `(${it.roleTag})` : ''}：${[it.requirement, it.detail].filter(Boolean).join(' — ')}`);
+      }
+    }
+    if ((view.loadouts || []).length) {
+      lines.push('', '### 出战阵容与装备', '');
+      for (const ld of view.loadouts) {
+        const rolePart = [ld.roleTag, ...(ld.roleSummary || [])].filter(Boolean).join('：');
+        const sup = ld.support ? `支援 ${ld.support.character || ld.support.label}${ld.support.styleName ? `《${ld.support.styleName}》` : ''}` : '';
+        const eq = (ld.equipment || []).length ? `装备：${ld.equipment.map((e) => e.display).join(' / ')}` : '';
+        const sk = (ld.skills || []).length ? `技能：${ld.skills.map((s) => s.name).join(' / ')}` : '';
+        const gearPart = [sup, ld.sockets, eq, sk].filter(Boolean).join(' · ');
+        lines.push(`- #${ld.slot} **${ld.character}《${ld.styleName}》** (LB${ld.lb ?? '?'})${rolePart ? `\n  - 角色作用：${rolePart}` : ''}${gearPart ? `\n  - 配装要求：${gearPart}` : ''}`);
+      }
+    }
+    if (ph.auditSummary) lines.push('', `- **验算结论**：${ph.auditSummary}`);
+    lines.push('', '| 回合 | 前左 (1) | 前中 (2) | 前右 (3) | 0T / 追加回合 | OD / DR / 护盾 | SP 账本 | 敌方动向 |');
     lines.push('|---|---|---|---|---|---|---|---|');
     for (const r of ph.rows || []) {
       const clean = (t) => String(t || '—').replace(/\n/g, ' / ').replace(/\|/g, '｜');
       const odShield = [r.odDr, r.shield].filter(Boolean).join(' · ') || '—';
-      const extra = [r.zeroTurn, r.extraTurn].filter(Boolean).join(' / ') || '—';
+      const extra = [r.alert, r.zeroTurn, r.extraTurn].filter(Boolean).join(' / ') || '—';
       lines.push(`| ${clean(r.turn)} | ${clean(fmtSlot(r.slot1))} | ${clean(fmtSlot(r.slot2))} | ${clean(fmtSlot(r.slot3))} | ${clean(extra)} | ${clean(odShield)} | ${clean(r.spAfter)} | ${clean(r.enemy)} |`);
-    }
-    if (ph.gearNotes?.length) {
-      lines.push('', '**配装要点**：', ...ph.gearNotes.map((g) => `- ${g}`));
     }
   }
   return lines.join('\n');
+}
+
+function updatePhaseProgress(phaseCardEl) {
+  if (!phaseCardEl) return;
+  const chks = Array.from(phaseCardEl.querySelectorAll('input.rot-chk'));
+  const total = chks.length;
+  const done = chks.filter((c) => c.checked).length;
+  const textEl = phaseCardEl.querySelector('.turn-progress-text');
+  const fillEl = phaseCardEl.querySelector('.turn-progress-fill');
+  if (textEl) textEl.textContent = `${done} / ${total}`;
+  if (fillEl) fillEl.style.width = total ? `${Math.round((done / total) * 100)}%` : '0%';
 }
 
 function renderRotations() {
   const all = state.rotations.rotations || [];
   const filtered = state.rotFilterMode ? all.filter((r) => r.modeKey === state.rotFilterMode) : all;
 
+  const sideCountEl = $('#rot-sidebar-count');
+  if (sideCountEl) sideCountEl.textContent = String(filtered.length);
+
+  $$('#rot-mode-pills .rot-mode-pill').forEach((btn) => {
+    btn.classList.toggle('active', (btn.dataset.mode || '') === state.rotFilterMode);
+  });
+
   const listEl = $('#rot-list');
   if (!filtered.length) {
-    listEl.innerHTML = `<div class="empty-state" style="padding:22px 10px">暂无匹配的行动轴</div>`;
+    listEl.innerHTML = `<div class="empty-state" style="padding:24px 10px">没有匹配的行动轴</div>`;
   } else {
     listEl.innerHTML = filtered.map((r) => {
       const active = r.id === state.selectedRotationId ? 'active' : '';
       const phaseCount = (r.phases || []).length;
       const rowCount = (r.phases || []).reduce((acc, p) => acc + (p.rows || []).length, 0);
+      const modeName = MODE_LABELS_ZH[r.modeKey] || r.modeLabel || r.modeKey || '';
       return `
         <div class="rot-item ${active}" data-rot-id="${escapeHtml(r.id)}">
           <div class="rot-item-title">${escapeHtml(r.title)}</div>
           <div class="rot-item-sub">
-            <span class="rot-item-mode">${MODE_ICONS[r.modeKey] || ''}${escapeHtml(r.modeLabel || r.modeKey || '')}${r.edition ? ` · ${escapeHtml(r.edition.split('（')[0])}` : ''}</span>
-            <span class="rot-item-count">${phaseCount}战·${rowCount}行</span>
+            <span class="rot-item-mode">${MODE_ICONS[r.modeKey] || ''}${escapeHtml(modeName)}${r.edition ? ` · ${escapeHtml(r.edition.split('（')[0])}` : ''}</span>
+            <span class="rot-item-count">${phaseCount}战·${rowCount}步</span>
           </div>
-          <div class="rot-item-time">${escapeHtml(formatTime(r.updatedAt))} · ${r.updatedBy === 'agent' ? 'AI' : '我'}</div>
+          <div class="rot-item-time">${escapeHtml(formatTime(r.updatedAt))} · ${r.updatedBy === 'agent' ? 'AI' : '手动'}</div>
         </div>
       `;
     }).join('');
@@ -968,17 +1262,34 @@ function renderRotations() {
 
   const isFull = state.rotDensity === 'full';
 
+  // Hero metadata
+  const kickerPills = [
+    `<span class="rot-kicker-pill is-mode">${MODE_ICONS[rot.modeKey] || ''}${escapeHtml(rot.modeLabel || MODE_LABELS_ZH[rot.modeKey] || rot.modeKey || '')}</span>`,
+    rot.edition ? `<span class="rot-kicker-pill is-edition">${escapeHtml(rot.edition)}</span>` : '',
+    `<span class="rot-kicker-pill mono">${escapeHtml(formatTime(rot.updatedAt))}</span>`,
+  ].filter(Boolean).join('');
+  $('#rot-kicker-row').innerHTML = kickerPills;
   $('#rot-title').textContent = rot.title || '未命名行动轴';
-  const subtitleParts = [rot.modeLabel || rot.modeKey, rot.edition, rot.goal].filter(Boolean);
-  $('#rot-meta').textContent = subtitleParts.join(' · ');
 
-  const hasOverview = Boolean(rot.bonusNote || rot.summary);
-  $('#rot-overview-drawer').classList.toggle('hidden', !hasOverview);
-  const bonusEl = $('#rot-bonus-line');
-  bonusEl.textContent = rot.bonusNote ? `当期奖励：${rot.bonusNote}` : '';
-  bonusEl.classList.toggle('hidden', !rot.bonusNote);
+  const goalEl = $('#rot-goal-line');
+  if (rot.goal) {
+    goalEl.textContent = rot.goal;
+    goalEl.classList.remove('hidden');
+  } else {
+    goalEl.classList.add('hidden');
+  }
+
+  const bonusEl = $('#rot-bonus-ribbon');
+  if (rot.bonusNote) {
+    bonusEl.innerHTML = `<span class="rot-bonus-tag">当期加成</span><span>${escapeHtml(rot.bonusNote)}</span>`;
+    bonusEl.classList.remove('hidden');
+  } else {
+    bonusEl.classList.add('hidden');
+  }
+
+  const overviewDrawer = $('#rot-overview-drawer');
+  overviewDrawer.classList.toggle('hidden', !rot.summary);
   $('#rot-summary').textContent = rot.summary || '';
-  $('#rot-summary').classList.toggle('hidden', !rot.summary);
 
   const phases = rot.phases || [];
   if (state.selectedPhaseIndex >= phases.length) state.selectedPhaseIndex = -1;
@@ -987,7 +1298,7 @@ function renderRotations() {
   if (phases.length > 1) {
     phaseTabsEl.classList.remove('hidden');
     phaseTabsEl.innerHTML = [
-      `<button class="phase-pill ${state.selectedPhaseIndex === -1 ? 'active' : ''}" data-phase-idx="-1">全部 (${phases.length})</button>`,
+      `<button class="phase-pill ${state.selectedPhaseIndex === -1 ? 'active' : ''}" data-phase-idx="-1">全部阶段 (${phases.length})</button>`,
       ...phases.map((p, idx) => {
         const short = String(p.title || `阶段 ${idx + 1}`).split('（')[0];
         return `<button class="phase-pill ${state.selectedPhaseIndex === idx ? 'active' : ''}" data-phase-idx="${idx}">${escapeHtml(short)}</button>`;
@@ -998,7 +1309,6 @@ function renderRotations() {
     phaseTabsEl.innerHTML = '';
   }
 
-  const byId = new Map((state.roster.styles || []).map((s) => [s.id, s]));
   const visiblePhases = state.selectedPhaseIndex === -1
     ? phases.map((p, idx) => ({ p, idx }))
     : [{ p: phases[state.selectedPhaseIndex], idx: state.selectedPhaseIndex }];
@@ -1006,61 +1316,43 @@ function renderRotations() {
   const boltIco = `<svg class="turn-ico" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13.2 2 4 13.5 11.4 13.5 10.8 22 20 10.5 12.6 10.5 13.2 2"/></svg>`;
   const sparkIco = `<svg class="turn-ico" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.1 6.4L20.5 11l-6.4 2.1L12 19.5l-2.1-6.4L3.5 11l6.4-2.1L12 2z"/></svg>`;
   const targetIco = `<svg class="turn-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></svg>`;
+  const tableIco = `<svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="10" x2="21" y2="10"></line><line x1="9" y1="10" x2="9" y2="20"></line></svg>`;
 
   $('#rot-phases').innerHTML = visiblePhases.map(({ p, idx }) => {
-    const sq = p.squadId ? state.squads.squads.find((q) => q.id === p.squadId) : null;
-    const hasNotes = Boolean((p.gearNotes || []).length || p.borderNote || p.auditSummary);
-    const parsedTitle = parsePhaseTitle(p.title || `阶段 ${idx + 1}`);
+    const view = getPhaseView(p);
+    const phaseIdKey = `${rot.id}::${p.phaseKey || idx}`;
+    const parsedTitle = parsePhaseTitle(p.title || `階段 ${idx + 1}`);
     const kpiChips = [
       ...parsedTitle.chips.map((c) => `<span class="phase-kpi-chip">${escapeHtml(c)}</span>`),
       p.tactics ? `<span class="phase-kpi-chip is-tactics">${escapeHtml(String(p.tactics).split('（')[0])}</span>` : '',
       p.odBudget ? `<span class="phase-kpi-chip is-od">OD ${escapeHtml(String(p.odBudget).split('（')[0].trim())}</span>` : '',
     ].filter(Boolean).join('');
 
-    const squadRow = (sq || hasNotes)
+    const auditHtml = p.auditSummary
       ? `
-        <div class="phase-squad-row">
-          <div class="phase-squad-members">
-            ${sq ? (sq.members || []).map((m) => {
-              const s = byId.get(m.styleId);
-              if (!s) return '';
-              const elDot = `<span class="elem-dot ${getElemCls(s.elements?.[0])}" title="${escapeHtml((s.elements || []).join('+'))}"></span>`;
-              return `<span class="phase-member-chip" title="${escapeHtml(s.styleName)} · LB${s.lb}">${s.portrait ? `<img src="${escapeHtml(s.portrait)}" alt="" loading="lazy" />` : ''}${elDot}<span>${escapeHtml(s.character)}</span>${renderLbPips(s.lb)}</span>`;
-            }).join('') : ''}
-          </div>
-          ${sq ? `
-            <div class="phase-actions-inline">
-              <button class="text-link-btn" data-jump-squad="${escapeHtml(sq.id)}">
-                <span>查看编队</span>
-                <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
-              </button>
-            </div>
-          ` : ''}
-        </div>
-      `
-      : '';
-
-    const gearHtml = hasNotes
-      ? `
-        <details class="phase-notes">
-          <summary>配装与自检</summary>
-          <div class="phase-notes-body">
-            ${p.borderNote ? `<div class="phase-note-line"><strong>Border 校验：</strong>${escapeHtml(p.borderNote)}</div>` : ''}
-            ${p.auditSummary ? `<div class="phase-note-line"><strong>脚本结论：</strong>${escapeHtml(p.auditSummary)}</div>` : ''}
-            ${(p.gearNotes || []).length ? `<ul class="phase-gear-list">${p.gearNotes.map((g) => `<li>${escapeHtml(g)}</li>`).join('')}</ul>` : ''}
-          </div>
+        <details class="phase-audit-drawer">
+          <summary>验算门禁与数值自检通过</summary>
+          <div class="phase-audit-body">${escapeHtml(p.auditSummary)}</div>
         </details>
       `
       : '';
 
-    const rowsHtml = (p.rows || []).map((r, rIdx) => {
-      const checkKey = `${rot.id}::${p.phaseKey || idx}::${rIdx}`;
+    const rows = p.rows || [];
+    let doneCount = 0;
+    const colSpan = isFull ? 6 : 5;
+
+    const rowsHtml = rows.map((r, rIdx) => {
+      const checkKey = `${phaseIdKey}::${rIdx}`;
       const isDone = Boolean(state.checkedRows[checkKey]);
+      if (isDone) doneCount++;
       const { text: turnLabel, isAccent } = formatCleanTurnLabel(r.turn, r.badge);
+      const alertText = !isFull && r.alert ? String(r.alert).trim() : '';
       const callout = !isFull ? extractEditorialCallout(r) : '';
+      const hasSubRow = Boolean(alertText || callout);
+
       const turnIco = (r.badge === 'od' || r.badge === 'interrupt' || /OD/i.test(turnLabel))
         ? boltIco
-        : (r.badge === 'break' || r.badge === 'kill')
+        : (r.badge === 'break' || r.badge === 'kill' || r.badge === 'burst')
           ? targetIco
           : /追加/.test(turnLabel) ? sparkIco : '';
 
@@ -1068,13 +1360,14 @@ function renderRotations() {
         'rot-row',
         isDone ? 'is-done' : '',
         isFull ? 'is-full' : 'is-compact',
-        callout ? 'has-callout' : '',
+        hasSubRow ? 'has-subrow' : '',
       ].filter(Boolean).join(' ');
 
       const fullStatusCell = isFull
         ? `
           <td class="status-cell">
             <div class="ledger-status">
+              ${r.alert ? `<div class="ledger-alert">${escapeHtml(r.alert)}</div>` : ''}
               ${r.zeroTurn ? `<div class="ledger-cue">${escapeHtml(r.zeroTurn).replace(/\n/g, '<br/>')}</div>` : ''}
               ${r.extraTurn ? `<div class="ledger-cue">${escapeHtml(r.extraTurn).replace(/\n/g, '<br/>')}</div>` : ''}
               ${r.odDr ? `<div class="ledger-od">${escapeHtml(r.odDr)}</div>` : ''}
@@ -1090,42 +1383,58 @@ function renderRotations() {
         <tr class="${rowClasses}" data-check-key="${escapeHtml(checkKey)}">
           <td class="chk-cell"><input type="checkbox" class="rot-chk" data-check-key="${escapeHtml(checkKey)}" ${isDone ? 'checked' : ''} /></td>
           <td class="turn-cell" data-toggle-key="${escapeHtml(checkKey)}" title="点击标记完成"><span class="turn-label-wrap turn-text ${isAccent ? 'is-accent' : ''}">${turnIco}<span>${escapeHtml(turnLabel)}</span></span></td>
-          ${renderSlotCell(r.slot1, sq, isFull)}
-          ${renderSlotCell(r.slot2, sq, isFull)}
-          ${renderSlotCell(r.slot3, sq, isFull)}
+          ${renderSlotCell(r.slot1, view.loadouts, isFull)}
+          ${renderSlotCell(r.slot2, view.loadouts, isFull)}
+          ${renderSlotCell(r.slot3, view.loadouts, isFull)}
           ${fullStatusCell}
         </tr>
       `;
 
-      const calloutRow = callout
-        ? `<tr class="rot-callout-row ${isDone ? 'is-done' : ''}" data-callout-for="${escapeHtml(checkKey)}"><td colspan="5"><span class="callout-arrow">↳</span>${escapeHtml(callout)}</td></tr>`
-        : '';
+      let subRows = '';
+      if (alertText) {
+        subRows += `<tr class="rot-callout-row is-alert ${isDone ? 'is-done' : ''}" data-callout-for="${escapeHtml(checkKey)}"><td colspan="${colSpan}"><span class="callout-arrow">!</span>${escapeHtml(alertText)}</td></tr>`;
+      }
+      if (callout && callout !== alertText) {
+        subRows += `<tr class="rot-callout-row ${isDone ? 'is-done' : ''}" data-callout-for="${escapeHtml(checkKey)}"><td colspan="${colSpan}"><span class="callout-arrow">↳</span>${escapeHtml(callout)}</td></tr>`;
+      }
 
-      return mainRow + calloutRow;
+      return mainRow + subRows;
     }).join('');
 
+    const pct = rows.length ? Math.round((doneCount / rows.length) * 100) : 0;
+
     return `
-      <div class="phase-card">
+      <div class="phase-card" data-phase-card="${escapeHtml(phaseIdKey)}">
         <div class="phase-head">
           <div class="phase-title">${escapeHtml(parsedTitle.main)}</div>
           ${kpiChips ? `<div class="phase-kpi-row">${kpiChips}</div>` : ''}
         </div>
-        ${squadRow}
-        ${gearHtml}
-        <div class="rot-table-wrap">
-          <table class="rot-table ${isFull ? 'mode-full' : 'mode-compact'}">
-            <thead>
-              <tr>
-                <th class="col-chk"></th>
-                <th class="col-turn">选招</th>
-                <th class="col-slot">前左</th>
-                <th class="col-slot">前中</th>
-                <th class="col-slot">前右</th>
-                ${isFull ? '<th class="col-status">备注 · 账本</th>' : ''}
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
+        ${auditHtml}
+        ${renderPanelRequirementsSection(view.panelRequirements)}
+        ${renderLoadoutsSection(view, phaseIdKey)}
+        <div class="phase-section">
+          <div class="phase-section-head">
+            <div class="phase-section-title">${tableIco}<span>逐回合行动轴</span></div>
+            <div class="turn-progress-wrap" title="打勾进度">
+              <span class="turn-progress-text">${doneCount} / ${rows.length}</span>
+              <div class="turn-progress-track"><div class="turn-progress-fill" style="width:${pct}%"></div></div>
+            </div>
+          </div>
+          <div class="rot-table-wrap">
+            <table class="rot-table ${isFull ? 'mode-full' : 'mode-compact'}">
+              <thead>
+                <tr>
+                  <th class="col-chk"></th>
+                  <th class="col-turn">回合</th>
+                  <th class="col-slot">前左 (1)</th>
+                  <th class="col-slot">前中 (2)</th>
+                  <th class="col-slot">前右 (3)</th>
+                  ${isFull ? '<th class="col-status">账本 · 敌方动向</th>' : ''}
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
         </div>
       </div>
     `;
@@ -1136,7 +1445,7 @@ function renderRotations() {
 function openStyleModal(styleId) {
   state.editingStyleId = styleId;
   const s = styleId ? state.roster.styles.find((x) => x.id === styleId) : null;
-  $('#ms-title').textContent = s ? `${s.character}` : '新增 SS 风格';
+  $('#ms-title').textContent = s ? `${s.character} · ${s.styleName}` : '新增 SS 战型';
   $('#ms-delete').classList.toggle('hidden', !s);
 
   const pw = $('#ms-portrait-wrap');
@@ -1152,7 +1461,7 @@ function openStyleModal(styleId) {
   $('#ms-squad').value = s?.squad || '31A';
   $('#ms-rarity').value = s?.rarity || '紫SS';
   $('#ms-role').value = s?.role || 'Attacker';
-  $('#ms-elements').value = s ? s.elements.join('+') : '无';
+  $('#ms-elements').value = s ? s.elements.join('+') : '無';
   $('#ms-weapon').value = s?.weapon || '斩';
   $('#ms-lb').value = String(s?.lb ?? 0);
   $('#ms-slv').value = s?.slv || '20/20';
@@ -1168,7 +1477,7 @@ function openStyleModal(styleId) {
   if (estHint) {
     const es = s?.estimatedStats;
     if (es && es.levelCap) {
-      estHint.textContent = `满级上限 Lv.${es.levelCap}${es.ss1Lb4Bonus ? ' (SS1满破+10%)' : ''} · 估算均值：力${es.str} / 灵${es.dex} / 知${es.int} / 运${es.lck}`;
+      estHint.textContent = `满级上限 Lv.${es.levelCap}${es.ss1Lb4Bonus ? ' (SS1满破+10%)' : ''} · 估算均值：力量 ${es.str} / 靈巧 ${es.dex} / 智力 ${es.int} / 運氣 ${es.lck}`;
       estHint.classList.remove('hidden');
     } else {
       estHint.textContent = '';
@@ -1201,7 +1510,7 @@ function openStyleModal(styleId) {
 
 function openPickerModal(slotIdx) {
   state.pickerSlotIndex = slotIdx;
-  $('#mp-title').textContent = `选择角色（槽位 ${slotIdx + 1}）`;
+  $('#mp-title').textContent = `选择战型（槽位 ${slotIdx + 1}）`;
   $('#mp-search').value = '';
   $('#mp-squad').value = '';
   $('#mp-elem').value = '';
@@ -1217,7 +1526,7 @@ function renderPickerList() {
   const list = state.roster.styles.filter((s) => {
     if (sq && s.squad !== sq) return false;
     if (el && !s.elements.includes(el)) return false;
-    if (q && !`${s.character} ${s.styleName} ${s.squad} ${s.role} ${s.elements.join('+')}`.toLowerCase().includes(q)) return false;
+    if (q && !`${s.character} ${s.styleName} ${s.alias || ''} ${s.squad} ${s.role} ${s.elements.join('+')}`.toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -1246,7 +1555,7 @@ function showDispatchResult({ dispatched, isSync, conversationId, title, prompt,
   if (dispatched) {
     box.className = 'dispatch-result';
     const syncTipHtml = isSync
-      ? `<div class="sync-tip">若该新对话弹出 <code>hbr.quest</code> 浏览器授权提示，请在 Antigravity 左侧点开允许；或直接使用「粘贴导入」无需授权等待。</div>`
+      ? `<div class="sync-tip">若新对话弹出 <code>hbr.quest</code> 浏览器授权提示，请点击允许；或直接使用「粘贴导入」。</div>`
       : '';
     box.innerHTML = `
       <div><strong>已发起：${escapeHtml(title)}</strong></div>
@@ -1294,11 +1603,7 @@ async function copyText(txt) {
 // ==================== EVENTS ====================
 function bindEvents() {
   $$('.tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.activeTab = btn.dataset.tab;
-      $$('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
-      $$('.panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${state.activeTab}`));
-    });
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
   $('#btn-reload-all').addEventListener('click', () => loadState(false));
@@ -1343,7 +1648,6 @@ function bindEvents() {
     state.roster.styles = state.roster.styles.map((x) => map.get(x.id) || x);
   }
 
-  // Click LB updates directly (stopPropagation); clicking anywhere else on card opens modal
   $('#roster-grid').addEventListener('click', async (ev) => {
     const lbBtn = ev.target.closest('button[data-action="set-lb"]');
     if (lbBtn) {
@@ -1359,7 +1663,6 @@ function bindEvents() {
         });
         applyAffectedStyles(res.affectedStyles || [res.style]);
         renderRoster();
-        renderSquads();
         const newCap = res.style?.estimatedStats?.levelCap;
         if (prevCap && newCap && prevCap !== newCap) {
           toast(`${res.style.character} → LB${lb}（同角色等级上限 Lv.${prevCap} → Lv.${newCap}）`);
@@ -1404,64 +1707,50 @@ function bindEvents() {
           body: JSON.stringify(payload),
         });
         applyAffectedStyles(res.affectedStyles || [res.style]);
-        toast('已更新风格');
+        toast('已更新战型');
       } else {
         const res = await api('/api/roster', { method: 'POST', body: JSON.stringify(payload) });
         state.roster.styles.unshift(res.style);
         applyAffectedStyles(res.affectedStyles || []);
-        toast('已新增风格');
+        toast('已新增战型');
       }
       $('#modal-style').classList.add('hidden');
-      renderHeader();
-      renderRoster();
-      renderSquads();
+      await loadState(true);
     } catch (e) { toast(`保存失败：${e.message}`); }
   });
 
   $('#ms-delete').addEventListener('click', async () => {
-    if (!state.editingStyleId || !confirm('确定删除该风格？')) return;
+    if (!state.editingStyleId || !confirm('确定删除该战型？')) return;
     try {
       const res = await api(`/api/roster/${encodeURIComponent(state.editingStyleId)}`, { method: 'DELETE' });
       state.roster.styles = state.roster.styles.filter((s) => s.id !== state.editingStyleId);
       applyAffectedStyles(res.affectedStyles || []);
       $('#modal-style').classList.add('hidden');
-      renderHeader();
-      renderRoster();
-      renderSquads();
-      toast('已删除');
+      await loadState(true);
+      toast('已删除战型');
     } catch (e) { toast(`删除失败：${e.message}`); }
   });
 
-  // Squads
-  $('#squad-list').addEventListener('click', (ev) => {
+  // Reference Squad Manager Modal (opened from Dispatch Console)
+  $('#btn-manage-squads')?.addEventListener('click', () => {
+    const chosenId = $('#disp-squad')?.value;
+    if (chosenId && state.squads.squads.some((q) => q.id === chosenId)) {
+      state.selectedSquadId = chosenId;
+    }
+    syncDraftFromSelected();
+    renderSquadManagerModal();
+    $('#modal-squads').classList.remove('hidden');
+  });
+
+  $('#squad-list')?.addEventListener('click', (ev) => {
     const item = ev.target.closest('.squad-item');
     if (!item) return;
     state.selectedSquadId = item.dataset.squadId;
-    state.squadEditMode = false;
     syncDraftFromSelected();
-    renderSquads();
+    renderSquadManagerModal();
   });
 
-  $('#squad-view').addEventListener('click', (ev) => {
-    if (ev.target.closest('button[data-action="enter-squad-edit"]')) {
-      state.squadEditMode = true;
-      renderSquads();
-      return;
-    }
-    if (ev.target.closest('button[data-action="dispatch-current-squad"]')) {
-      if (!state.selectedSquadId) return;
-      $('#disp-squad').value = state.selectedSquadId;
-      $$('.tab-btn').find((b) => b.dataset.tab === 'battles')?.click();
-    }
-  });
-
-  $('#btn-cancel-squad-edit').addEventListener('click', () => {
-    state.squadEditMode = false;
-    syncDraftFromSelected();
-    renderSquads();
-  });
-
-  $('#btn-new-squad').addEventListener('click', async () => {
+  $('#btn-new-squad')?.addEventListener('click', async () => {
     try {
       const res = await api('/api/squads', {
         method: 'POST',
@@ -1476,19 +1765,18 @@ function bindEvents() {
       });
       state.squads.squads = res.squads;
       state.selectedSquadId = res.squad.id;
-      state.squadEditMode = true;
       syncDraftFromSelected();
-      renderHeader();
-      renderSquads();
+      renderDispatchSquadOptions();
+      renderSquadManagerModal();
       toast('已新建编队');
     } catch (e) { toast(`创建失败：${e.message}`); }
   });
 
-  $('#sq-slots').addEventListener('click', (ev) => {
+  $('#sq-slots')?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-action="pick-slot"]');
     if (btn) openPickerModal(Number(btn.dataset.idx));
   });
-  $('#sq-slots').addEventListener('input', (ev) => {
+  $('#sq-slots')?.addEventListener('input', (ev) => {
     const inp = ev.target.closest('[data-slot-field]');
     if (!inp || !state.draftSquad) return;
     state.draftSquad.members[Number(inp.dataset.idx)][inp.dataset.slotField] = inp.value;
@@ -1503,10 +1791,10 @@ function bindEvents() {
     if (!item || !state.draftSquad) return;
     state.draftSquad.members[state.pickerSlotIndex].styleId = item.dataset.pickId;
     $('#modal-picker').classList.add('hidden');
-    renderSquads();
+    renderSquadManagerModal();
   });
 
-  $('#btn-save-squad').addEventListener('click', async () => {
+  $('#btn-save-squad')?.addEventListener('click', async () => {
     if (!state.draftSquad) return;
     const payload = {
       name: $('#sq-name').value.trim() || '未命名编队',
@@ -1522,30 +1810,32 @@ function bindEvents() {
         body: JSON.stringify(payload),
       });
       state.squads.squads = res.squads;
-      state.squadEditMode = false;
       syncDraftFromSelected();
-      renderSquads();
+      renderDispatchSquadOptions();
+      renderSquadManagerModal();
+      await loadState(true);
       toast('编队已保存');
     } catch (e) { toast(`保存失败：${e.message}`); }
   });
 
-  $('#btn-delete-squad').addEventListener('click', async () => {
+  $('#btn-delete-squad')?.addEventListener('click', async () => {
     if (!state.draftSquad || !confirm(`删除编队「${state.draftSquad.name}」？`)) return;
     try {
       const res = await api(`/api/squads/${encodeURIComponent(state.draftSquad.id)}`, { method: 'DELETE' });
       state.squads.squads = res.squads;
       state.selectedSquadId = state.squads.squads[0]?.id || null;
       syncDraftFromSelected();
-      renderHeader();
-      renderSquads();
+      renderDispatchSquadOptions();
+      renderSquadManagerModal();
       toast('已删除编队');
     } catch (e) { toast(`删除失败：${e.message}`); }
   });
 
-  $('#btn-use-squad-dispatch').addEventListener('click', () => {
+  $('#btn-use-squad-dispatch')?.addEventListener('click', () => {
     if (!state.selectedSquadId) return;
     $('#disp-squad').value = state.selectedSquadId;
-    $$('.tab-btn').find((b) => b.dataset.tab === 'battles')?.click();
+    $('#modal-squads').classList.add('hidden');
+    toast('已选用为参考编队');
   });
 
   // Battles
@@ -1579,7 +1869,7 @@ function bindEvents() {
       if (res.syncedDirectly && res.mode) {
         state.battles.modes[state.selectedModeKey] = res.mode;
         renderBattles();
-        toast(`已通过 master.hbr.quest API 同步「${res.mode.label}」`);
+        toast(`已通过 master.hbr.quest API 同步「${MODE_LABELS_ZH[state.selectedModeKey] || res.mode.label}」`);
         return;
       }
       showDispatchResult(res);
@@ -1643,16 +1933,16 @@ function bindEvents() {
       const diff = mode?.current?.difficulties?.find((d) => d.id === payload.difficultyId);
       const sq = payload.squadId ? state.squads.squads.find((q) => q.id === payload.squadId) : null;
       const text = [
-        `请读取我的 HBR 指挥室最新 JSON 为我排轴：`,
+        `请读取我的 HBR 炽天使指挥室最新 JSON 为我排轴（所有游戏技能名、战型名与装备名请使用官方繁体中文，并在 phases 中附带结构化 panelRequirements 与 loadouts 装备配置）：`,
         `- 仓库：${state.paths.roster}`,
         `- 账号配置：${state.paths.account}`,
-        `- 已存编队：${state.paths.squads}`,
+        `- 参考编队：${state.paths.squads}`,
         `- 战斗缓存：${state.paths.battles}`,
-        `- 排轴表格：${state.paths.rotations}（校验通过后请自动写入，网页会实时同步表格轴）`,
-        `- 战斗模式：${mode.label}（${mode.current ? `${mode.current.edition || ''} ${mode.current.name}` : '请先同步最新一期'}）`,
+        `- 行动轴表格：${state.paths.rotations}（验算通过后自动写入，网页将实时同步展示）`,
+        `- 战斗模式：${MODE_LABELS_ZH[payload.modeKey] || mode.label}（${mode.current ? `${mode.current.edition || ''} ${mode.current.name}` : '请先同步最新一期'}）`,
         `- 难度/规则：${diff ? diff.label : (payload.customDifficulty || '推荐难度')}`,
         `- 目标：${payload.goal || diff?.defaultGoal || '高分稳过'}`,
-        sq ? `- 参考编队：${sq.name}` : '- 编队：自动选最优解并写回 squads.json',
+        sq ? `- 参考编队：${sq.name}` : '- 编队：自动选最优解',
         payload.extraNotes ? `- 额外要求：${payload.extraNotes}` : '',
       ].filter(Boolean).join('\n');
       await copyText(text);
@@ -1677,12 +1967,14 @@ function bindEvents() {
     state.selectedRotationId = btn.dataset.jumpRot;
     state.selectedPhaseIndex = -1;
     renderRotations();
-    $$('.tab-btn').find((b) => b.dataset.tab === 'rotations')?.click();
+    switchTab('rotations');
   });
 
   // Rotations Tab events
-  $('#rot-filter-mode').addEventListener('change', (ev) => {
-    state.rotFilterMode = ev.target.value;
+  $('#rot-mode-pills').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.rot-mode-pill');
+    if (!btn) return;
+    state.rotFilterMode = btn.dataset.mode || '';
     renderRotations();
   });
   $('#rot-list').addEventListener('click', (ev) => {
@@ -1741,41 +2033,52 @@ function bindEvents() {
       toast('已删除行动轴');
     } catch (e) { toast(`删除失败：${e.message}`); }
   });
+
   $('#rot-phases').addEventListener('click', (ev) => {
-    const jumpBtn = ev.target.closest('button[data-jump-squad]');
-    if (jumpBtn) {
-      state.selectedSquadId = jumpBtn.dataset.jumpSquad;
-      state.squadEditMode = false;
-      syncDraftFromSelected();
-      renderSquads();
-      $$('.tab-btn').find((b) => b.dataset.tab === 'squads')?.click();
+    // Collapse / expand on-page equipment grid
+    const toggleLdBtn = ev.target.closest('button[data-toggle-loadouts]');
+    if (toggleLdBtn) {
+      const key = toggleLdBtn.dataset.toggleLoadouts;
+      state.collapsedLoadouts[key] = !state.collapsedLoadouts[key];
+      renderRotations();
       return;
     }
+
+    // Open Style Modal directly from a member card
+    const openStyleEl = ev.target.closest('[data-open-style]');
+    if (openStyleEl) {
+      openStyleModal(openStyleEl.dataset.openStyle);
+      return;
+    }
+
+    // Toggle turn check via turn cell
     const turnCell = ev.target.closest('td.turn-cell[data-toggle-key]');
     if (turnCell) {
       const key = turnCell.dataset.toggleKey;
-      const chk = turnCell.closest('tr')?.querySelector('input.rot-chk');
+      const tr = turnCell.closest('tr');
+      const chk = tr?.querySelector('input.rot-chk');
       if (chk) {
         chk.checked = !chk.checked;
         if (chk.checked) state.checkedRows[key] = true;
         else delete state.checkedRows[key];
         persistChecks();
-        chk.closest('tr')?.classList.toggle('is-done', chk.checked);
-        const callout = chk.closest('tbody')?.querySelector(`tr[data-callout-for="${CSS.escape(key)}"]`);
-        if (callout) callout.classList.toggle('is-done', chk.checked);
+        tr.classList.toggle('is-done', chk.checked);
+        tr.closest('tbody')?.querySelectorAll(`tr[data-callout-for="${CSS.escape(key)}"]`).forEach((c) => c.classList.toggle('is-done', chk.checked));
+        updatePhaseProgress(tr.closest('.phase-card'));
       }
       return;
     }
+
     const chk = ev.target.closest('input.rot-chk');
     if (chk) {
       const key = chk.dataset.checkKey;
+      const tr = chk.closest('tr');
       if (chk.checked) state.checkedRows[key] = true;
       else delete state.checkedRows[key];
       persistChecks();
-      chk.closest('tr')?.classList.toggle('is-done', chk.checked);
-      const callout = chk.closest('tbody')?.querySelector(`tr[data-callout-for="${CSS.escape(key)}"]`);
-      if (callout) callout.classList.toggle('is-done', chk.checked);
-      return;
+      tr?.classList.toggle('is-done', chk.checked);
+      tr?.closest('tbody')?.querySelectorAll(`tr[data-callout-for="${CSS.escape(key)}"]`).forEach((c) => c.classList.toggle('is-done', chk.checked));
+      updatePhaseProgress(tr?.closest('.phase-card'));
     }
   });
 
@@ -1789,6 +2092,7 @@ function bindEvents() {
   bindPluginEvents();
 }
 
+// ==================== PLUGINS ====================
 function getHbrPlugin() {
   return (state.plugins || []).find((p) => p.manifest?.id === 'hbr-planner') || null;
 }
@@ -1861,7 +2165,7 @@ function renderPluginsModal() {
     const actionsHtml = m.id === 'hbr-planner' && cfg.enabled ? `
       <div class="plugin-actions-row">
         <button class="btn btn-ghost btn-sm" data-paction="fetch" data-pid="${escapeHtml(m.id)}" type="button">拉取原表</button>
-        <button class="btn btn-ghost btn-sm" data-paction="map-roster" data-pid="${escapeHtml(m.id)}" type="button">映射风格 ID</button>
+        <button class="btn btn-ghost btn-sm" data-paction="map-roster" data-pid="${escapeHtml(m.id)}" type="button">映射战型 ID</button>
         <button class="btn btn-ghost btn-sm" data-paction="export-account" data-pid="${escapeHtml(m.id)}" type="button">增量导出账号</button>
         <button class="btn btn-ghost btn-sm" data-paction="sync-battles" data-pid="${escapeHtml(m.id)}" type="button">同步战斗缓存</button>
       </div>
@@ -1997,9 +2301,7 @@ function bindPluginEvents() {
           method: 'POST',
           body: JSON.stringify({}),
         });
-        if (outEl) {
-          outEl.textContent = JSON.stringify(res.summary || res.result || res, null, 2);
-        }
+        if (outEl) outEl.textContent = JSON.stringify(res.summary || res.result || res, null, 2);
         toast(`${act} 完成`);
         if (act === 'sync-battles' || act === 'map-roster') await loadState(true);
         else await refreshPlugins();
@@ -2071,6 +2373,7 @@ function bindPluginEvents() {
 
 initTheme();
 initFilterChips();
+switchTab(state.activeTab);
 bindEvents();
 loadState(true);
 connectLiveEvents();

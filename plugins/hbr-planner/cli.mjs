@@ -53,8 +53,27 @@ function parseFlags(argv) {
   return { flags, positionals };
 }
 
+function assertAllowedFlags(cmd, flags, allowed) {
+  const allowSet = new Set(allowed);
+  const unknown = Object.keys(flags).filter((k) => !allowSet.has(k));
+  if (unknown.length > 0) {
+    throw new Error(`命令 ${cmd} 收到未知参数: ${unknown.map((k) => `--${k}`).join(', ')}（允许: ${allowed.map((k) => `--${k}`).join(', ')}）`);
+  }
+}
+
 async function main() {
   const [cmd = 'status', ...rest] = process.argv.slice(2);
+  if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    console.log('Usage: node plugins/hbr-planner/cli.mjs <command> [flags]');
+    console.log('Commands: status, setup, update, fetch, map-roster, export-account, sync-battles, score, warmup, scout, audit, check-plan, compare, lookup, panel, mechanics, loadout-check, teams, workbench, solve-ex, verify-ex');
+    console.log('  update: [--timeout <ms>]  (git pull --ff-only on external hbr-planner, auto-refreshes warmup if updated)');
+    console.log('  score: --event <N> --mode <normal|ex> --at <ISO> --turn <T> --rule <R> [--difficulty <D>] [--no-break] [--target <S> | --damage <D>]');
+    console.log('  warmup: [--force] [--account <path>]');
+    console.log('  scout: --event <N> --mode <normal|ex> --at <ISO> --rule <R> [--targets <s1,s2>] [--turn-min <T>] [--turn-max <T>] [--refresh-warmup]');
+    console.log('  audit: <plan.json> [--account <path>] [--no-all-nodes] [--last-actor <key>]');
+    console.log('  mechanics: <skill_power|buff|incoming|hit_points|decay|effective_cost|resource_limits|batch> [--file <json> | --json <str> | flags]');
+    process.exit(0);
+  }
   const { flags, positionals } = parseFlags(rest);
 
   const pm = new PluginManager({
@@ -115,6 +134,7 @@ async function main() {
       });
       break;
     case 'score':
+      assertAllowedFlags('score', flags, ['event', 'mode', 'at', 'turn', 'rule', 'difficulty', 'no-break', 'noBreak', 'target', 'damage']);
       res = await pm.handleRoute('hbr-planner', 'POST', '/score', {
         body: {
           event: flags.event ? Number(flags.event) : undefined,
@@ -254,6 +274,48 @@ async function main() {
         },
       });
       break;
+    case 'update':
+      res = await pm.handleRoute('hbr-planner', 'POST', '/update', {
+        body: {
+          timeoutMs: flags.timeout ? Number(flags.timeout) : undefined,
+        },
+      });
+      break;
+    case 'warmup':
+      res = await pm.handleRoute('hbr-planner', 'POST', '/warmup', {
+        body: {
+          force: Boolean(flags.force),
+          accountPath: flags.account || undefined,
+        },
+      });
+      break;
+    case 'scout':
+      res = await pm.handleRoute('hbr-planner', 'POST', '/scout', {
+        body: {
+          event: flags.event ? Number(flags.event) : undefined,
+          mode: flags.mode || 'ex',
+          at: flags.at,
+          rule: flags.rule || undefined,
+          difficulty: flags.difficulty ? Number(flags.difficulty) : undefined,
+          target: flags.target ? Number(flags.target) : undefined,
+          targets: flags.targets ? String(flags.targets).split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n)) : undefined,
+          turnMin: flags['turn-min'] ? Number(flags['turn-min']) : undefined,
+          turnMax: flags['turn-max'] ? Number(flags['turn-max']) : undefined,
+          refreshWarmup: Boolean(flags['refresh-warmup'] || flags.refreshWarmup),
+          accountPath: flags.account || undefined,
+        },
+      });
+      break;
+    case 'audit':
+      res = await pm.handleRoute('hbr-planner', 'POST', '/audit', {
+        body: {
+          planPath: positionals[0] || flags.plan,
+          accountPath: flags.account || undefined,
+          allNodes: flags['no-all-nodes'] ? false : true,
+          lastActor: flags['last-actor'] || undefined,
+        },
+      });
+      break;
     case 'solve-ex':
       res = await pm.handleRoute('hbr-planner', 'POST', '/solve-ex', {
         body: {
@@ -287,7 +349,7 @@ async function main() {
       break;
     default:
       console.error(`Unknown command: ${cmd}`);
-      console.error('Usage: node plugins/hbr-planner/cli.mjs <status|setup|fetch|map-roster|export-account|sync-battles|score|check-plan|compare|lookup|panel|mechanics|loadout-check|teams|workbench|solve-ex|verify-ex> [flags]');
+      console.error('Usage: node plugins/hbr-planner/cli.mjs <status|setup|update|fetch|map-roster|export-account|sync-battles|score|warmup|scout|audit|check-plan|compare|lookup|panel|mechanics|loadout-check|teams|workbench|solve-ex|verify-ex> [flags]');
       process.exit(1);
   }
 
