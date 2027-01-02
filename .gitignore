@@ -13,5 +13,7 @@ plugins/*/local/
 # Runtime / OS artifacts
 *.tmp
 node_modules/
+__pycache__/
+*.py[cod]
 .DS_Store
 Thumbs.db
