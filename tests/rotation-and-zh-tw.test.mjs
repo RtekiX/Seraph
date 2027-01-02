@@ -279,3 +279,64 @@ test('public/index.html removes standalone squads tab while preserving 3 core ta
   assert.equal(html.includes('data-tab="roster"'), true);
   assert.equal(html.includes('id="modal-squads"'), true);
 });
+
+test('rotation viewer removes checkbox clutter and wires long-image PNG export & 6-col loadout matrix', () => {
+  const html = fs.readFileSync(path.join(process.cwd(), 'public', 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(process.cwd(), 'public', 'app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(process.cwd(), 'public', 'styles.css'), 'utf8');
+  const exportJs = fs.readFileSync(path.join(process.cwd(), 'public', 'rot-export.js'), 'utf8');
+  assert.equal(html.includes('id="btn-reset-rot-checks"'), false);
+  assert.equal(html.includes('id="btn-export-rot-png"'), true);
+  assert.equal(html.includes('src="/rot-export.js"'), true);
+  assert.equal(appJs.includes('rot-chk'), false);
+  assert.equal(appJs.includes('chk-cell'), false);
+  assert.equal(appJs.includes('SeraphRotExport.exportRotationPng'), true);
+  assert.equal(appJs.includes('kit-matrix'), true);
+  assert.equal(appJs.includes('data-loadout-mode="single"'), true);
+  assert.equal(css.includes('.kit-matrix'), true);
+  assert.equal(exportJs.includes('exportRotationPng'), true);
+});
+
+test('normalizeRotation parses Zh-TW prose and pipe gearNotes into structured equipment slots and support', () => {
+  const dict = buildZhTwDictionary({ roster: SAMPLE_ROSTER });
+  const rot = {
+    id: 'rot_zh_prose_test',
+    title: '繁中配裝解析測試',
+    modeKey: 'score_attack',
+    phases: [
+      {
+        phaseKey: 'main',
+        title: 'Main',
+        gearNotes: [
+          '七瀨七海（支援蒼井繪梨花【傳遞奇蹟】）：增幅器巨匠＋人工晶片（力量）×4、進攻耳環（力量+9）、雷擊手環（力量+9）、火套的古代項鍊（力量+9，起始SP+3）、光明戒指（力量55／靈巧42／精神10，力量+9）、戰魂獅子 Lv.5（力量+9）；技能帶祈禱之花、深藏的心意（繼承）、防護罩＋被動防禦增強。',
+          '命吹雪【末日要幹嘛？】｜支援：茅森月歌【夜間巡航護送者】｜推進器：絕對防禦｜晶片：耐久晶片Ⅴ×4｜戒指：光輝戒指（力量+55）｜飾品開孔：全 15 孔鑲嵌力量 +3｜技能（5 格）：給你的禮物、防護罩（寶玉技）、空、普通攻擊',
+        ],
+        rows: [
+          {
+            turn: 'T1',
+            slot1: { styleId: 'style_156', char: '七瀨七海', action: '普通攻擊', cost: '0SP' },
+            slot2: { styleId: 'style_105', char: '命吹雪', action: '給你的禮物', cost: '15SP' },
+            slot3: null,
+          },
+        ],
+      },
+    ],
+  };
+
+  const norm = normalizeRotation(rot, { roster: SAMPLE_ROSTER, squads: { squads: [] }, dict });
+  const [nanami, fubuki] = norm.phases[0]._view.loadouts;
+
+  assert.equal(nanami.support?.character, '蒼井繪梨花');
+  assert.equal(nanami.support?.styleName, '傳遞奇蹟');
+  assert.equal(nanami.equipment.find((e) => e.category === 'booster')?.name, '巨匠');
+  assert.equal(nanami.equipment.find((e) => e.category === 'chip')?.count, 4);
+  assert.equal(nanami.equipment.find((e) => e.category === 'ring')?.extra, '力量+9');
+  assert.equal(nanami.equipment.find((e) => e.category === 'soul')?.name, '獅子 Lv.5');
+  assert.ok(nanami.passives.includes('防禦增強'));
+  assert.ok(!nanami.skills.some((s) => s.name === '普通攻擊'));
+
+  assert.equal(fubuki.support?.character, '茅森月歌');
+  assert.equal(fubuki.sockets, '全 15 孔鑲嵌力量 +3');
+  assert.equal(fubuki.equipment.find((e) => e.category === 'booster')?.name, '絕對防禦');
+  assert.ok(!fubuki.skills.some((s) => s.name === '空' || s.name === '普通攻擊'));
+});

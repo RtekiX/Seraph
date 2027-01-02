@@ -21,7 +21,8 @@ const state = {
   rotDensity: 'compact',
   rotSidebarCollapsed: false,
   collapsedLoadouts: {},
-  checkedRows: {},
+  loadoutViewMode: 'matrix',
+  focusedLoadoutIndex: {},
   lastDispatchedConvId: null,
   pollTimer: null,
   eventSource: null,
@@ -29,11 +30,6 @@ const state = {
 
 const VALID_TABS = new Set(['rotations', 'battles', 'roster']);
 
-try {
-  state.checkedRows = JSON.parse(localStorage.getItem('hbr_rot_checks_v1') || '{}') || {};
-} catch {
-  state.checkedRows = {};
-}
 try {
   const savedTab = localStorage.getItem('seraph_active_tab_v2');
   if (VALID_TABS.has(savedTab)) state.activeTab = savedTab;
@@ -657,10 +653,6 @@ function renderBattles() {
 }
 
 // ==================== ROTATION TABLES (CENTERPIECE WITH ON-PAGE STATS & EQUIPMENT) ====================
-function persistChecks() {
-  try { localStorage.setItem('hbr_rot_checks_v1', JSON.stringify(state.checkedRows)); } catch { /* ignore */ }
-}
-
 function findStyleForSlot(slot, phaseLoadouts) {
   if (!slot) return null;
   const styles = state.roster.styles || [];
@@ -979,146 +971,309 @@ function formatRosterStatFallback(ld) {
   return '';
 }
 
+const KIT_SLOT_ICONS = {
+  support: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 20a7 6 0 0 1 14 0m3-13v6m-3-3h6"/></svg>',
+  skills: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 2 4 14h7l-1 8 10-13h-8l2-7Z"/></svg>',
+  passives: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM8 11l3 3 5-5"/></svg>',
+  booster: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7ZM7 13l5-5 5 5m-8 3 3-3 3 3"/></svg>',
+  chip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5ZM9 9h6v6H9ZM9 2v3m6 0V2M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/></svg>',
+  ring: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9a7 7 0 1 0 8 0M7 5l2-2h6l2 2-5 6ZM7 5h10"/></svg>',
+  earring: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 0v4l-4 6 4 5 4-5-4-6M17 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 0v4l-4 6 4 5 4-5-4-6"/></svg>',
+  bracelet: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10a10 6 0 1 0 20 0 10 6 0 1 0-20 0ZM2 10v4a10 6 0 0 0 20 0v-4M9 16v3m6-3v3"/></svg>',
+  necklace: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3q1 12 9 12t9-12M12 14l-3 4 3 4 3-4Z"/></svg>',
+  soul: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C11 9 4 9 5 16a7.2 7.2 0 0 0 14-2q0-4-3-7l-1 4ZM12 13q-6 8 0 9 6-1 0-9Z"/></svg>',
+  orb: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9 9a4 4 0 0 1 6 0"/></svg>',
+  charm: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 5 11l7 8 7-8ZM5 11h14m-7-9v17m-3-2-1 4m7-4 1 4"/></svg>',
+  accessory: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 12h6m-3-3v6"/></svg>',
+  stats: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 17v-5m7 5V4m7 13V8"/></svg>',
+  note: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5ZM9 8h6m-6 4h6m-6 4h4"/></svg>',
+};
+
+const KIT_PLACE_LABELS = ['前左', '前中', '前右', '后左', '后中', '后右'];
+
+function renderKitPieceHtml(items, cat) {
+  if (!items || !items.length) return '<span class="kit-empty">—</span>';
+  return items.map((eq) => {
+    const countHtml = eq.count ? `<em>×${escapeHtml(eq.count)}</em>` : '';
+    const detailHtml = eq.detail ? `<span class="kit-roll-base">${escapeHtml(eq.detail)}</span>` : '';
+    const extraHtml = eq.extra ? `<span class="kit-roll-extra">${escapeHtml(eq.extra)}</span>` : '';
+    const nameText = eq.name || eq.display || '';
+    const extraNote = !eq.detail && !eq.extra && eq.display && eq.display !== nameText && !eq.count
+      ? `<span class="kit-roll-base">${escapeHtml(eq.display.replace(nameText, '').replace(/^[（(]|[）)]$/g, '').trim())}</span>`
+      : '';
+    return `
+      <div class="kit-piece is-${escapeHtml(cat)}">
+        <div class="kit-piece-name"><b>${escapeHtml(nameText)}</b>${countHtml}</div>
+        ${(detailHtml || extraHtml || extraNote) ? `<div class="kit-rolls">${detailHtml}${extraNote}${extraHtml}</div>` : ''}
+      </div>
+    `;
+  }).join('');
+}
+
+function renderKitStatsHtml(ld) {
+  const s = ld.rosterStats && (ld.rosterStats.str || ld.rosterStats.dex || ld.rosterStats.int)
+    ? ld.rosterStats
+    : (ld.estimatedStats && ld.estimatedStats.str ? ld.estimatedStats : null);
+  const parts = [];
+  if (ld.sockets) {
+    parts.push(`<div class="kit-socket-line"><span class="kit-socket-pill">${escapeHtml(ld.sockets)}</span></div>`);
+  }
+  if (ld.statReq) {
+    parts.push(`<div class="kit-stat-req">${escapeHtml(ld.statReq)}</div>`);
+  }
+  if (s) {
+    const isEst = !ld.rosterStats || !(ld.rosterStats.str || ld.rosterStats.dex);
+    const cells = [
+      s.str ? `<span>力 <b>${s.str}</b></span>` : '',
+      s.dex ? `<span>巧 <b>${s.dex}</b></span>` : '',
+      s.vit ? `<span>体 <b>${s.vit}</b></span>` : '',
+      s.spr ? `<span>精 <b>${s.spr}</b></span>` : '',
+      s.int ? `<span>智 <b>${s.int}</b></span>` : '',
+      s.lck ? `<span>运 <b>${s.lck}</b></span>` : '',
+    ].filter(Boolean);
+    if (cells.length) {
+      parts.push(`<div class="kit-stats-grid" title="${isEst ? '估算白板参考' : '实测白板参考'}">${cells.join('')}</div>`);
+    }
+  }
+  return parts.length ? parts.join('') : '<span class="kit-empty">—</span>';
+}
+
+function renderKitNoteHtml(ld) {
+  const roleSummaryList = Array.isArray(ld.roleSummary) ? ld.roleSummary.filter(Boolean) : [];
+  const gearHintsList = Array.isArray(ld.gearHints) ? ld.gearHints.filter(Boolean) : [];
+  const bits = [];
+  if (ld.roleTag) bits.push(`<span class="kit-role-badge">${escapeHtml(ld.roleTag)}</span>`);
+  if (roleSummaryList.length) bits.push(`<div class="kit-note-line">${roleSummaryList.map((t) => escapeHtml(t)).join(' · ')}</div>`);
+  if (gearHintsList.length) bits.push(`<div class="kit-note-sub">${gearHintsList.map((t) => escapeHtml(t)).join('；')}</div>`);
+  return bits.length ? bits.join('') : '<span class="kit-empty">—</span>';
+}
+
+function renderKitSupportHtml(ld) {
+  if (!ld.support) return '<span class="kit-empty">—</span>';
+  const supName = ld.support.character || ld.support.label || '';
+  const supStyle = ld.support.styleName || '';
+  const supLb = ld.support.lb != null ? `<em>${ld.support.lb}突</em>` : '';
+  const av = ld.support.portrait
+    ? `<img class="kit-sup-av" src="${escapeHtml(ld.support.portrait)}" alt="${escapeHtml(supName)}" loading="lazy" />`
+    : `<div class="kit-sup-av kit-av-fb">${escapeHtml((supName || '?').slice(0, 1))}</div>`;
+  return `
+    <div class="kit-partner">
+      ${av}
+      <div class="kit-partner-meta">
+        <div><b>${escapeHtml(supName)}</b>${supLb}</div>
+        ${supStyle ? `<small title="${escapeHtml(supStyle)}">${escapeHtml(supStyle)}</small>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function renderKitSkillsHtml(ld) {
+  const list = ld.skills || [];
+  if (!list.length) return '<span class="kit-empty">—</span>';
+  return `<div class="kit-spells">${list.map((sk) => {
+    const kind = sk.kind || 'native';
+    const origin = kind === 'orb' ? '宝玉技' : kind === 'inherited' ? '跨型态继承' : '';
+    return `
+      <div class="kit-spell kind-${escapeHtml(kind)}">
+        <span class="kit-spell-name">${escapeHtml(sk.name)}</span>
+        ${origin ? `<span class="kit-spell-origin">${escapeHtml(origin)}</span>` : ''}
+      </div>
+    `;
+  }).join('')}</div>`;
+}
+
+function renderKitPassivesHtml(ld) {
+  const list = ld.passives || [];
+  if (!list.length) return '<span class="kit-empty">—</span>';
+  return `<div class="kit-passives">${list.map((p) => `<div class="kit-passive">${escapeHtml(p)}</div>`).join('')}</div>`;
+}
+
+function buildActiveKitRows(loadouts) {
+  const eqCategories = [
+    { key: 'booster', label: '增幅器' },
+    { key: 'chip', label: '芯片' },
+    { key: 'ring', label: '戒指' },
+    { key: 'earring', label: '耳环' },
+    { key: 'bracelet', label: '手环' },
+    { key: 'necklace', label: '项链' },
+    { key: 'soul', label: '专属魂' },
+    { key: 'orb', label: '宝玉' },
+    { key: 'charm', label: '吊饰' },
+    { key: 'accessory', label: '其他装备' },
+  ];
+
+  const rows = [
+    { key: 'support', label: '支援', hasData: loadouts.some((ld) => Boolean(ld.support)) },
+    { key: 'skills', label: '主动技能', hasData: true },
+    { key: 'passives', label: '被动技能', hasData: loadouts.some((ld) => (ld.passives || []).length > 0) },
+  ];
+  for (const cat of eqCategories) {
+    const has = loadouts.some((ld) => (ld.equipment || []).some((e) => (e.category || 'accessory') === cat.key));
+    if (has) rows.push({ key: cat.key, label: cat.label, isEquip: true, hasData: true });
+  }
+  rows.push({
+    key: 'stats',
+    label: '入场参考',
+    hasData: loadouts.some((ld) => Boolean(ld.sockets || ld.statReq || ld.rosterStats?.str || ld.estimatedStats?.str)),
+  });
+  rows.push({
+    key: 'note',
+    label: '作用补充',
+    hasData: loadouts.some((ld) => Boolean(ld.roleTag || (ld.roleSummary || []).length || (ld.gearHints || []).length)),
+  });
+  return rows.filter((r) => r.hasData);
+}
+
+function renderKitCellContent(rowDef, ld) {
+  if (rowDef.key === 'support') return renderKitSupportHtml(ld);
+  if (rowDef.key === 'skills') return renderKitSkillsHtml(ld);
+  if (rowDef.key === 'passives') return renderKitPassivesHtml(ld);
+  if (rowDef.key === 'stats') return renderKitStatsHtml(ld);
+  if (rowDef.key === 'note') return renderKitNoteHtml(ld);
+  if (rowDef.isEquip) {
+    const matched = (ld.equipment || []).filter((e) => (e.category || 'accessory') === rowDef.key);
+    return renderKitPieceHtml(matched, rowDef.key);
+  }
+  return '<span class="kit-empty">—</span>';
+}
+
 function renderLoadoutsSection(view, phaseIdKey) {
   const loadouts = view.loadouts || [];
   const generalNotes = view.generalGearNotes || [];
   if (!loadouts.length && !generalNotes.length) return '';
 
   const isCollapsed = Boolean(state.collapsedLoadouts[phaseIdKey]);
+  const isSingle = state.loadoutViewMode === 'single';
+  const focusIdx = Math.min(Math.max(0, Number(state.focusedLoadoutIndex[phaseIdKey] || 0)), Math.max(0, loadouts.length - 1));
   const shieldIco = `<svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`;
 
-  const cardsHtml = loadouts.map((ld) => {
-    const rarityCls = ld.rarity === '紫SS' ? 'rarity-purple' : ld.rarity === '金SS' ? 'rarity-gold' : '';
-    const roleShort = ROLE_SHORT[ld.role] || ld.role || '';
-    const elemBadges = (ld.elements || []).map((e) => renderElemBadge(e, false)).join('');
-    const isFront = ld.slot <= 3;
+  const activeRows = buildActiveKitRows(loadouts);
+  let bodyHtml = '';
 
-    // ===== Section 1: 角色作用 (strictly combat role & mechanism, zero gear/support/sockets) =====
-    const roleSummaryList = Array.isArray(ld.roleSummary) ? ld.roleSummary.filter(Boolean) : [];
-    const roleBlockHtml = (ld.roleTag || roleSummaryList.length)
-      ? `
-        <div class="ld-section ld-section-role">
-          <div class="ld-sec-head">
-            <span class="ld-sec-title">角色作用</span>
-            ${ld.roleTag ? `<span class="ld-role-tag">${escapeHtml(ld.roleTag)}</span>` : ''}
-          </div>
-          ${roleSummaryList.length ? `<div class="ld-role-text">${roleSummaryList.map((t) => escapeHtml(t)).join(' · ')}</div>` : ''}
+  if (!isCollapsed && loadouts.length) {
+    if (!isSingle) {
+      // ===== 6-COLUMN SYNCHRONIZED COMPARISON MATRIX =====
+      const slotTitlesHtml = activeRows.map((rowDef, idx) => `
+        <div class="kit-slot-title" style="grid-row:${idx + 2}">
+          <span class="kit-slot-label">${KIT_SLOT_ICONS[rowDef.key] || ''}<span>${escapeHtml(rowDef.label)}</span></span>
         </div>
-      `
-      : '';
+      `).join('');
 
-    // ===== Section 2: 配装要求 (support, sockets, panel stats, equipment, skills/passives, gear hints) =====
-    let supportHtml = '';
-    if (ld.support) {
-      const supText = ld.support.character
-        ? `${ld.support.character}${ld.support.styleName ? `《${ld.support.styleName}》` : ''}`
-        : (ld.support.label || '');
-      const supAv = ld.support.portrait
-        ? `<img class="ld-sup-av" src="${escapeHtml(ld.support.portrait)}" alt="" loading="lazy" />`
-        : '';
-      supportHtml = `
-        <div class="ld-meta-line">
-          <span class="ld-meta-label">支援</span>
-          ${supAv}
-          <span class="ld-sup-name">${escapeHtml(supText)}</span>
+      const combatantsHtml = loadouts.map((ld, mIdx) => {
+        const isFront = (ld.slot || (mIdx + 1)) <= 3;
+        const placeLabel = KIT_PLACE_LABELS[(ld.slot || (mIdx + 1)) - 1] || `${isFront ? '前' : '后'}${ld.slot || (mIdx + 1)}`;
+        const isFirstRear = !isFront && mIdx > 0 && ((loadouts[mIdx - 1].slot || mIdx) <= 3);
+        const avHtml = ld.portrait
+          ? `<img class="kit-id-av" src="${escapeHtml(ld.portrait)}" alt="${escapeHtml(ld.character)}" loading="lazy" />`
+          : `<div class="kit-id-av kit-av-fb">${escapeHtml((ld.character || '?').slice(0, 1))}</div>`;
+        const lbHtml = ld.lb != null ? `<em>${ld.lb}突</em>` : '';
+        const rowsCellsHtml = activeRows.map((rowDef, rIdx) => `
+          <div class="kit-row kit-slot-${escapeHtml(rowDef.key)}" style="--line:${rIdx + 2}" role="group" aria-label="${escapeHtml(rowDef.label)}">
+            <div class="kit-slot-data">${renderKitCellContent(rowDef, ld)}</div>
+          </div>
+        `).join('');
+
+        return `
+          <div class="kit-combatant ${isFront ? 'is-vanguard' : 'is-rear'} ${isFirstRear ? 'is-rear-first' : ''}" style="--who:${mIdx + 2}">
+            <div class="kit-pick" data-focus-member="${escapeHtml(phaseIdKey)}::${mIdx}" title="点击切换「${escapeHtml(ld.character)}」单人配装视图">
+              <div class="kit-place">
+                <span>${escapeHtml(placeLabel)}</span>
+                ${ld.styleId ? `<button class="kit-edit-btn" type="button" data-open-style="${escapeHtml(ld.styleId)}" title="查看或编辑战型面板">面板</button>` : ''}
+              </div>
+              <div class="kit-identity">
+                ${avHtml}
+                <div class="kit-id-text">
+                  <div class="kit-id-top"><b>${escapeHtml(ld.character)}</b>${lbHtml}</div>
+                  <small title="${escapeHtml(ld.styleName)}">${escapeHtml(ld.styleName || '—')}</small>
+                </div>
+              </div>
+            </div>
+            ${rowsCellsHtml}
+          </div>
+        `;
+      }).join('');
+
+      bodyHtml = `
+        <div class="kit-scroll-wrap">
+          <div class="kit-matrix" style="--cols:${loadouts.length}">
+            <div class="kit-slot-index">
+              <div class="kit-corner">部位</div>
+              ${slotTitlesHtml}
+            </div>
+            ${combatantsHtml}
+          </div>
+        </div>
+      `;
+    } else {
+      // ===== SINGLE-MEMBER FOCUS VIEW =====
+      const cur = loadouts[focusIdx];
+      const curFront = (cur.slot || (focusIdx + 1)) <= 3;
+      const curPlace = KIT_PLACE_LABELS[(cur.slot || (focusIdx + 1)) - 1] || `#${cur.slot || (focusIdx + 1)}`;
+      const pillsHtml = loadouts.map((ld, mIdx) => {
+        const active = mIdx === focusIdx ? 'active' : '';
+        const pl = KIT_PLACE_LABELS[(ld.slot || (mIdx + 1)) - 1] || `#${mIdx + 1}`;
+        const av = ld.portrait
+          ? `<img class="kit-pill-av" src="${escapeHtml(ld.portrait)}" alt="" loading="lazy" />`
+          : `<span class="kit-pill-av kit-av-fb">${escapeHtml((ld.character || '?').slice(0, 1))}</span>`;
+        return `
+          <button type="button" class="kit-member-pill ${active}" data-select-member="${escapeHtml(phaseIdKey)}::${mIdx}">
+            ${av}
+            <span class="kit-pill-meta">
+              <small>${escapeHtml(pl)}</small>
+              <b>${escapeHtml(ld.character)}</b>
+            </span>
+          </button>
+        `;
+      }).join('');
+
+      const leftKeys = new Set(['support', 'skills', 'passives', 'stats', 'note']);
+      const leftRows = activeRows.filter((r) => leftKeys.has(r.key));
+      const rightRows = activeRows.filter((r) => !leftKeys.has(r.key));
+      const renderSingleRows = (list) => list.map((rowDef) => `
+        <div class="kit-single-row">
+          <div class="kit-single-label">${KIT_SLOT_ICONS[rowDef.key] || ''}<span>${escapeHtml(rowDef.label)}</span></div>
+          <div class="kit-single-val">${renderKitCellContent(rowDef, cur)}</div>
+        </div>
+      `).join('');
+
+      const curAv = cur.portrait
+        ? `<img class="kit-single-av" src="${escapeHtml(cur.portrait)}" alt="${escapeHtml(cur.character)}" loading="lazy" />`
+        : `<div class="kit-single-av kit-av-fb">${escapeHtml((cur.character || '?').slice(0, 1))}</div>`;
+
+      bodyHtml = `
+        <div class="kit-single-wrap">
+          <div class="kit-single-bar">
+            <div class="kit-member-pills">${pillsHtml}</div>
+            <div class="kit-single-nav">
+              <button type="button" class="icon-action-btn" data-step-member="${escapeHtml(phaseIdKey)}::-1" title="上一位" aria-label="上一位">‹</button>
+              <button type="button" class="icon-action-btn" data-step-member="${escapeHtml(phaseIdKey)}::1" title="下一位" aria-label="下一位">›</button>
+            </div>
+          </div>
+          <div class="kit-single-card">
+            <div class="kit-single-head">
+              <div class="kit-single-who">
+                ${curAv}
+                <div>
+                  <div class="kit-single-name">
+                    <span class="kit-single-place ${curFront ? 'is-vanguard' : 'is-rear'}">${escapeHtml(curPlace)}</span>
+                    <b>${escapeHtml(cur.character)}</b>
+                    ${cur.lb != null ? `<em>${cur.lb}突</em>` : ''}
+                    ${cur.role ? `<span class="ld-role">${escapeHtml(ROLE_SHORT[cur.role] || cur.role)}</span>` : ''}
+                  </div>
+                  <div class="kit-single-style">${escapeHtml(cur.styleName || '—')}</div>
+                </div>
+              </div>
+              ${cur.styleId ? `<button type="button" class="btn btn-ghost btn-sm" data-open-style="${escapeHtml(cur.styleId)}">查看/编辑面板</button>` : ''}
+            </div>
+            <div class="kit-single-cols">
+              <div class="kit-single-col">${renderSingleRows(leftRows)}</div>
+              <div class="kit-single-col">${renderSingleRows(rightRows)}</div>
+            </div>
+          </div>
         </div>
       `;
     }
-
-    const statText = ld.statReq || formatRosterStatFallback(ld);
-    const statSocketHtml = (statText || ld.sockets)
-      ? `
-        <div class="ld-meta-line">
-          <span class="ld-meta-label">面板</span>
-          ${ld.sockets ? `<span class="ld-socket-pill">${escapeHtml(ld.sockets)}</span>` : ''}
-          ${statText ? `<span class="ld-stat-text">${escapeHtml(statText)}</span>` : ''}
-        </div>
-      `
-      : '';
-
-    const metaStripHtml = (supportHtml || statSocketHtml)
-      ? `<div class="ld-meta-strip">${supportHtml}${statSocketHtml}</div>`
-      : '';
-
-    const eqHtml = (ld.equipment || []).length
-      ? `
-        <div class="ld-subblock">
-          <div class="ld-block-label">装备配置</div>
-          <div class="ld-eq-list">
-            ${ld.equipment.map((eq) => `
-              <span class="eq-chip cat-${escapeHtml(eq.category || 'accessory')}" title="${escapeHtml(eq.code || eq.display)}">
-                <span class="eq-cat">${escapeHtml(eq.categoryLabel || '装备')}</span>
-                <span>${escapeHtml(eq.display || eq.name)}</span>
-              </span>
-            `).join('')}
-          </div>
-        </div>
-      `
-      : '';
-
-    const skillChips = [
-      ...(ld.passives || []).map((p) => `<span class="ld-skill-chip kind-passive"><span class="ld-skill-badge">被动</span><span>${escapeHtml(p)}</span></span>`),
-      ...(ld.skills || []).map((sk) => {
-        const badge = sk.kind === 'orb' ? '<span class="ld-skill-badge">宝玉</span>'
-          : sk.kind === 'inherited' ? '<span class="ld-skill-badge">继承</span>'
-            : '';
-        return `<span class="ld-skill-chip kind-${escapeHtml(sk.kind || 'native')}">${badge}<span>${escapeHtml(sk.name)}</span></span>`;
-      }),
-    ];
-    const skillsHtml = skillChips.length
-      ? `
-        <div class="ld-subblock">
-          <div class="ld-block-label">携带技能（繁中）</div>
-          <div class="ld-skills-list">${skillChips.join('')}</div>
-        </div>
-      `
-      : '';
-
-    const gearHintsList = Array.isArray(ld.gearHints) ? ld.gearHints : (Array.isArray(ld.notes) ? ld.notes : []);
-    const gearHintsHtml = gearHintsList.length
-      ? `<div class="ld-gear-hints">${gearHintsList.map((n) => escapeHtml(n)).join('；')}</div>`
-      : '';
-
-    const hasGearSection = Boolean(metaStripHtml || eqHtml || skillsHtml || gearHintsHtml);
-    const gearBlockHtml = hasGearSection
-      ? `
-        <div class="ld-section ld-section-gear">
-          <div class="ld-sec-head">
-            <span class="ld-sec-title">配装要求</span>
-          </div>
-          ${metaStripHtml}
-          ${eqHtml}
-          ${skillsHtml}
-          ${gearHintsHtml}
-        </div>
-      `
-      : '';
-
-    return `
-      <div class="loadout-card ${rarityCls}">
-        <div class="ld-head" ${ld.styleId ? `data-open-style="${escapeHtml(ld.styleId)}" title="点击查看或编辑战型面板"` : ''}>
-          <div class="ld-thumb-wrap">
-            ${ld.portrait ? `<img class="ld-thumb" src="${escapeHtml(ld.portrait)}" alt="${escapeHtml(ld.character)}" loading="lazy" />` : `<div class="slot-thumb-empty">${ld.slot}</div>`}
-            <span class="ld-slot-badge ${isFront ? 'is-front' : ''}">${isFront ? '前' : '后'}${ld.slot}</span>
-          </div>
-          <div class="ld-identity">
-            <div class="ld-name-row">
-              <span class="ld-char">${escapeHtml(ld.character)}</span>
-              ${elemBadges}
-              ${roleShort ? `<span class="ld-role">${escapeHtml(roleShort)}</span>` : ''}
-            </div>
-            <div class="ld-style-name" title="${escapeHtml(ld.styleName)}">${escapeHtml(ld.styleName || '—')}</div>
-            <div class="ld-lb-row">
-              ${ld.lb != null ? `${renderLbPips(ld.lb)}<span class="mono">LB${ld.lb}</span>` : ''}
-              ${ld.estimatedStats?.levelCap ? `<span class="mono">· Lv.${ld.estimatedStats.levelCap}</span>` : ''}
-            </div>
-          </div>
-        </div>
-        ${roleBlockHtml}
-        ${gearBlockHtml}
-      </div>
-    `;
-  }).join('');
+  }
 
   const generalHtml = generalNotes.length
     ? `
@@ -1137,13 +1292,19 @@ function renderLoadoutsSection(view, phaseIdKey) {
           <span>出战阵容与装备配置</span>
           ${loadouts.length ? `<span class="phase-section-sub mono">${loadouts.length} 名战型</span>` : ''}
         </div>
-        <button class="text-link-btn" data-toggle-loadouts="${escapeHtml(phaseIdKey)}" type="button">
-          ${isCollapsed ? '展开阵容与装备 ▾' : '收起装备 ▴'}
-        </button>
+        <div class="kit-head-actions">
+          ${!isCollapsed && loadouts.length > 1 ? `
+            <div class="rot-density-seg kit-mode-seg" role="group" aria-label="配装视图切换">
+              <button class="seg-btn ${!isSingle ? 'active' : ''}" data-loadout-mode="matrix" type="button">全队对照</button>
+              <button class="seg-btn ${isSingle ? 'active' : ''}" data-loadout-mode="single" type="button">单人配装</button>
+            </div>
+          ` : ''}
+          <button class="text-link-btn" data-toggle-loadouts="${escapeHtml(phaseIdKey)}" type="button">
+            ${isCollapsed ? '展开阵容与装备 ▾' : '收起装备 ▴'}
+          </button>
+        </div>
       </div>
-      <div class="loadout-grid ${isCollapsed ? 'is-collapsed' : ''}">
-        ${cardsHtml}
-      </div>
+      ${bodyHtml}
       ${isCollapsed ? '' : generalHtml}
     </div>
   `;
@@ -1197,17 +1358,6 @@ function rotationToMarkdown(rot) {
     }
   }
   return lines.join('\n');
-}
-
-function updatePhaseProgress(phaseCardEl) {
-  if (!phaseCardEl) return;
-  const chks = Array.from(phaseCardEl.querySelectorAll('input.rot-chk'));
-  const total = chks.length;
-  const done = chks.filter((c) => c.checked).length;
-  const textEl = phaseCardEl.querySelector('.turn-progress-text');
-  const fillEl = phaseCardEl.querySelector('.turn-progress-fill');
-  if (textEl) textEl.textContent = `${done} / ${total}`;
-  if (fillEl) fillEl.style.width = total ? `${Math.round((done / total) * 100)}%` : '0%';
 }
 
 function renderRotations() {
@@ -1338,13 +1488,9 @@ function renderRotations() {
       : '';
 
     const rows = p.rows || [];
-    let doneCount = 0;
-    const colSpan = isFull ? 6 : 5;
+    const colSpan = isFull ? 5 : 4;
 
-    const rowsHtml = rows.map((r, rIdx) => {
-      const checkKey = `${phaseIdKey}::${rIdx}`;
-      const isDone = Boolean(state.checkedRows[checkKey]);
-      if (isDone) doneCount++;
+    const rowsHtml = rows.map((r) => {
       const { text: turnLabel, isAccent } = formatCleanTurnLabel(r.turn, r.badge);
       const alertText = !isFull && r.alert ? String(r.alert).trim() : '';
       const callout = !isFull ? extractEditorialCallout(r) : '';
@@ -1358,7 +1504,6 @@ function renderRotations() {
 
       const rowClasses = [
         'rot-row',
-        isDone ? 'is-done' : '',
         isFull ? 'is-full' : 'is-compact',
         hasSubRow ? 'has-subrow' : '',
       ].filter(Boolean).join(' ');
@@ -1380,9 +1525,8 @@ function renderRotations() {
         : '';
 
       const mainRow = `
-        <tr class="${rowClasses}" data-check-key="${escapeHtml(checkKey)}">
-          <td class="chk-cell"><input type="checkbox" class="rot-chk" data-check-key="${escapeHtml(checkKey)}" ${isDone ? 'checked' : ''} /></td>
-          <td class="turn-cell" data-toggle-key="${escapeHtml(checkKey)}" title="点击标记完成"><span class="turn-label-wrap turn-text ${isAccent ? 'is-accent' : ''}">${turnIco}<span>${escapeHtml(turnLabel)}</span></span></td>
+        <tr class="${rowClasses}">
+          <td class="turn-cell"><span class="turn-label-wrap turn-text ${isAccent ? 'is-accent' : ''}">${turnIco}<span>${escapeHtml(turnLabel)}</span></span></td>
           ${renderSlotCell(r.slot1, view.loadouts, isFull)}
           ${renderSlotCell(r.slot2, view.loadouts, isFull)}
           ${renderSlotCell(r.slot3, view.loadouts, isFull)}
@@ -1392,16 +1536,14 @@ function renderRotations() {
 
       let subRows = '';
       if (alertText) {
-        subRows += `<tr class="rot-callout-row is-alert ${isDone ? 'is-done' : ''}" data-callout-for="${escapeHtml(checkKey)}"><td colspan="${colSpan}"><span class="callout-arrow">!</span>${escapeHtml(alertText)}</td></tr>`;
+        subRows += `<tr class="rot-callout-row is-alert"><td colspan="${colSpan}"><span class="callout-arrow">!</span>${escapeHtml(alertText)}</td></tr>`;
       }
       if (callout && callout !== alertText) {
-        subRows += `<tr class="rot-callout-row ${isDone ? 'is-done' : ''}" data-callout-for="${escapeHtml(checkKey)}"><td colspan="${colSpan}"><span class="callout-arrow">↳</span>${escapeHtml(callout)}</td></tr>`;
+        subRows += `<tr class="rot-callout-row"><td colspan="${colSpan}"><span class="callout-arrow">↳</span>${escapeHtml(callout)}</td></tr>`;
       }
 
       return mainRow + subRows;
     }).join('');
-
-    const pct = rows.length ? Math.round((doneCount / rows.length) * 100) : 0;
 
     return `
       <div class="phase-card" data-phase-card="${escapeHtml(phaseIdKey)}">
@@ -1414,17 +1556,12 @@ function renderRotations() {
         ${renderLoadoutsSection(view, phaseIdKey)}
         <div class="phase-section">
           <div class="phase-section-head">
-            <div class="phase-section-title">${tableIco}<span>逐回合行动轴</span></div>
-            <div class="turn-progress-wrap" title="打勾进度">
-              <span class="turn-progress-text">${doneCount} / ${rows.length}</span>
-              <div class="turn-progress-track"><div class="turn-progress-fill" style="width:${pct}%"></div></div>
-            </div>
+            <div class="phase-section-title">${tableIco}<span>逐回合行动轴</span><span class="phase-section-sub mono">${rows.length} 步</span></div>
           </div>
           <div class="rot-table-wrap">
             <table class="rot-table ${isFull ? 'mode-full' : 'mode-compact'}">
               <thead>
                 <tr>
-                  <th class="col-chk"></th>
                   <th class="col-turn">回合</th>
                   <th class="col-slot">前左 (1)</th>
                   <th class="col-slot">前中 (2)</th>
@@ -2004,20 +2141,55 @@ function bindEvents() {
     try { localStorage.setItem('seraph_rot_density_v1', mode); } catch { /* ignore */ }
     renderRotations();
   });
+  $('#btn-export-rot-png').addEventListener('click', async () => {
+    const rot = (state.rotations.rotations || []).find((r) => r.id === state.selectedRotationId);
+    if (!rot) return;
+    if (!window.SeraphRotExport?.exportRotationPng) {
+      toast('长图导出模块尚未加载');
+      return;
+    }
+    const btn = $('#btn-export-rot-png');
+    const prevHtml = btn.innerHTML;
+    btn.disabled = true;
+    const span = btn.querySelector('span');
+    if (span) span.textContent = '生成中…';
+    try {
+      const phases = rot.phases || [];
+      const visiblePhases = state.selectedPhaseIndex === -1
+        ? phases
+        : (phases[state.selectedPhaseIndex] ? [phases[state.selectedPhaseIndex]] : phases);
+      const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+      const isFull = state.rotDensity === 'full';
+      const res = await window.SeraphRotExport.exportRotationPng({
+        rot,
+        phases: visiblePhases,
+        theme,
+        isFull,
+        modeLabel: rot.modeLabel || MODE_LABELS_ZH[rot.modeKey] || rot.modeKey || '',
+        getPhaseView,
+        findStyleForSlot,
+        resolveTargetInfo,
+        isBasicAction,
+        cleanActionForDisplay,
+        formatCleanTurnLabel,
+        extractEditorialCallout,
+        parsePhaseTitle,
+        formatRosterStatFallback,
+        roleShortMap: ROLE_SHORT,
+      });
+      toast(`已导出高清长图：${res.filename}（${res.width}×${res.height}）`);
+    } catch (e) {
+      console.error(e);
+      toast(`导出长图失败：${e.message || e}`);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = prevHtml;
+    }
+  });
   $('#btn-copy-rot-md').addEventListener('click', () => {
     const rot = (state.rotations.rotations || []).find((r) => r.id === state.selectedRotationId);
     if (!rot) return;
     copyText(rotationToMarkdown(rot));
-  });
-  $('#btn-reset-rot-checks').addEventListener('click', () => {
-    const rotId = state.selectedRotationId;
-    if (!rotId) return;
-    for (const k of Object.keys(state.checkedRows)) {
-      if (k.startsWith(`${rotId}::`)) delete state.checkedRows[k];
-    }
-    persistChecks();
-    renderRotations();
-    toast('已重置打勾记录');
   });
   $('#btn-delete-rot').addEventListener('click', async () => {
     const rot = (state.rotations.rotations || []).find((r) => r.id === state.selectedRotationId);
@@ -2044,41 +2216,59 @@ function bindEvents() {
       return;
     }
 
-    // Open Style Modal directly from a member card
+    // Switch matrix vs single-member loadout view
+    const modeBtn = ev.target.closest('button[data-loadout-mode]');
+    if (modeBtn) {
+      const m = modeBtn.dataset.loadoutMode === 'single' ? 'single' : 'matrix';
+      if (state.loadoutViewMode !== m) {
+        state.loadoutViewMode = m;
+        renderRotations();
+      }
+      return;
+    }
+
+    // Open Style Modal directly from edit button or member card (must run BEFORE focus-member!)
     const openStyleEl = ev.target.closest('[data-open-style]');
     if (openStyleEl) {
       openStyleModal(openStyleEl.dataset.openStyle);
       return;
     }
 
-    // Toggle turn check via turn cell
-    const turnCell = ev.target.closest('td.turn-cell[data-toggle-key]');
-    if (turnCell) {
-      const key = turnCell.dataset.toggleKey;
-      const tr = turnCell.closest('tr');
-      const chk = tr?.querySelector('input.rot-chk');
-      if (chk) {
-        chk.checked = !chk.checked;
-        if (chk.checked) state.checkedRows[key] = true;
-        else delete state.checkedRows[key];
-        persistChecks();
-        tr.classList.toggle('is-done', chk.checked);
-        tr.closest('tbody')?.querySelectorAll(`tr[data-callout-for="${CSS.escape(key)}"]`).forEach((c) => c.classList.toggle('is-done', chk.checked));
-        updatePhaseProgress(tr.closest('.phase-card'));
-      }
+    // Click member header in matrix -> switch to single-member focus on that character
+    const focusEl = ev.target.closest('[data-focus-member]');
+    if (focusEl) {
+      const [pKey, idxStr] = String(focusEl.dataset.focusMember).split('::');
+      const fullKey = focusEl.dataset.focusMember.slice(0, focusEl.dataset.focusMember.lastIndexOf('::'));
+      const mIdx = Number(focusEl.dataset.focusMember.slice(focusEl.dataset.focusMember.lastIndexOf('::') + 2));
+      state.focusedLoadoutIndex[fullKey || pKey] = Number.isFinite(mIdx) ? mIdx : Number(idxStr) || 0;
+      state.loadoutViewMode = 'single';
+      renderRotations();
       return;
     }
 
-    const chk = ev.target.closest('input.rot-chk');
-    if (chk) {
-      const key = chk.dataset.checkKey;
-      const tr = chk.closest('tr');
-      if (chk.checked) state.checkedRows[key] = true;
-      else delete state.checkedRows[key];
-      persistChecks();
-      tr?.classList.toggle('is-done', chk.checked);
-      tr?.closest('tbody')?.querySelectorAll(`tr[data-callout-for="${CSS.escape(key)}"]`).forEach((c) => c.classList.toggle('is-done', chk.checked));
-      updatePhaseProgress(tr?.closest('.phase-card'));
+    // Select member pill in single view
+    const selEl = ev.target.closest('[data-select-member]');
+    if (selEl) {
+      const raw = String(selEl.dataset.selectMember);
+      const sep = raw.lastIndexOf('::');
+      const fullKey = raw.slice(0, sep);
+      const mIdx = Number(raw.slice(sep + 2));
+      state.focusedLoadoutIndex[fullKey] = Number.isFinite(mIdx) ? mIdx : 0;
+      renderRotations();
+      return;
+    }
+
+    // Step prev/next member in single view
+    const stepEl = ev.target.closest('[data-step-member]');
+    if (stepEl) {
+      const raw = String(stepEl.dataset.stepMember);
+      const sep = raw.lastIndexOf('::');
+      const fullKey = raw.slice(0, sep);
+      const delta = Number(raw.slice(sep + 2));
+      const cur = Number(state.focusedLoadoutIndex[fullKey] || 0);
+      state.focusedLoadoutIndex[fullKey] = (cur + delta + 6) % 6;
+      renderRotations();
+      return;
     }
   });
 

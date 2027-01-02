@@ -148,16 +148,18 @@
                   <button class="seg-btn active" data-density="compact" type="button">清爽</button>
                   <button class="seg-btn" data-density="full" type="button">详表</button>
                 </div>
+                <button class="btn btn-ghost btn-sm rot-export-btn" id="btn-export-rot-png" title="导出高清长图 PNG（按当前清爽/详表与主题渲染）" aria-label="导出长图 PNG" type="button">
+                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                    <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                    <polyline points="21 15 16 10 5 21"></polyline>
+                  </svg>
+                  <span>导出长图</span>
+                </button>
                 <button class="icon-action-btn" id="btn-copy-rot-md" title="复制 Markdown" aria-label="复制 Markdown">
                   <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="9" y="9" width="11" height="11" rx="2"></rect>
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                  </svg>
-                </button>
-                <button class="icon-action-btn" id="btn-reset-rot-checks" title="重置打勾进度" aria-label="重置打勾进度">
-                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="1 4 1 10 7 10"></polyline>
-                    <path d="M3.5 15a9 9 0 1 0 2.13-9.36L1 10"></path>
                   </svg>
                 </button>
                 <button class="icon-action-btn danger-hover" id="btn-delete-rot" title="删除行动轴" aria-label="删除行动轴">
@@ -679,6 +681,7 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+  <script src="/rot-export.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
